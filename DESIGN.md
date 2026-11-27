@@ -52,7 +52,7 @@ added to the living organism without stopping it for long.
     snapshot.py  body git snapshots and revert
     vitals.py    vital signs, energy accounting, urge selection, budgets
     dashboard.py local web dashboard
-    creature.py  the install's one creature, picked once for life (section 11)
+    creature.py  the install's one creature, picked once for life, its lineage (section 11)
     world/       the World: task families (section 9)
   body/        the organism. Its own git repo, created at birth.
     OBJECTIVE.md MEASURE/ self/ memory/ seeds/ work/ world/ downloads/
@@ -1220,30 +1220,87 @@ build never reloads itself, so it must not stop a new window. When the
 dashboard does not listen within the wait, `open --if-none` opens the window
 anyway and writes why to `logs/organism.log`.
 The creature (P-46: `core/creature.py`, `core/creature_art.py`,
-`core/creature_page.py`): the first card on Home is one pixel creature per
-install, for life. Setup, or the first status read, picks its species (one of
-five) and its name (a stem and an ending) with `secrets` and writes them with
-the birth time to `state/creature.json`, whole or not at all; a valid file is
-never rewritten, and a damaged one is replaced and logged by name. `state/` is
-outside the sandbox and no tool or option reaches the file. `/api/status`
-carries `creature`: species, name, born and progress (the newest wake number
-the history holds, which only goes up; no new route, no new polling). The Home
-script draws it as inline SVG with one timer (6 frames a second, stopped while
-the tab is hidden, frame 0 under reduced motion), 4 frames per mood loop. Its
-growth is `growthThreshold` in the script (P-47): 80 steps, each needing the
-same ratio (about 1.116, solved once at load) more progress than the one
+`core/creature_page.py`; P-48 adds `core/creature_sprite.py`,
+`core/creature_species.py` and `core/creature_motion.py`): the first card on
+Home is one pixel creature per install, for life. Setup, or the first status
+read, picks its species (one of five) and its name (a stem and an ending) with
+`secrets` and writes them with the birth time to `state/creature.json`, whole
+or not at all; a valid file is never rewritten except to add its lineage once,
+and a damaged one is replaced and logged by name. `state/` is outside the
+sandbox and no tool or option reaches the file. `/api/status` carries
+`creature`: species, name, born, progress (the newest wake number the history
+holds, which only goes up; no new route, no new polling) and lineage.
+
+Growth is `growthThreshold` in the Home script (P-47): 80 steps, each needing
+the same ratio (about 1.116, solved once at load) more progress than the one
 before, so the last step is reached at wake 50,000 (`GROWTH_LAST_NEED`), in
 fifteen phases that begin near wake 2, 8, 25, 80, 150, 300, 600, 1,200,
 2,500, 5,000, 10,000, 20,000, 35,000 and 50,000: egg, hatchling, youngling,
 juvenile, adult, elder, sage, ancient, titan, mythic, celestial, astral,
-cosmic, radiant, eternal. Each adds a feature on top of the earlier ones:
-crest, markings, glow (adult), forehead gem, second glow ring, orbiting
-sparks, shock wave along the ground, crown, halo, starfield, drifting
-nebula, corner rays with a brighter palette, and a denser starfield with a
-shimmering palette. The mood comes from the same poll:
-the model server not answering is sick, a wake in progress is thinking,
-sleeping is asleep, paused is idle with a badge, and a newly kept wake is
-happy for that poll.
+cosmic, radiant, eternal. The curve, the phases and the forms live in
+`core/creature_art.py`; `core.creature.growth_need` solves the same curve.
+
+Drawing (P-48): a 64 by 64 pixel canvas, scaled up by a whole number of
+device pixels (`devicePixelRatio`), crisp with `image-rendering: pixelated`.
+A procedural sprite engine in the page script fills shapes into layers of
+colour ramps: light from the top left in highlight, base and shadow, an
+ordered-dithered edge between them, and a one-pixel dark outline on every
+layer before it is laid over the next. Each species is a parametric body
+with seven forms (baby at the hatchling phase, toddler, child, teen, adult at
+the adult phase, prime from sage, final from mythic), each with parts of its
+own: the blob grows antennae, arms, feet, back spikes, spots and a crystal
+crown; the crab eye stalks, legs, a bigger claw, armour and feelers; the
+jelly more tentacles, a frill, a core, fins, ribbons and a second bell; the
+owl a face disc, tufts, chest marks, tail, horns, spread wings and a plume;
+the sprout leaves, leaf hands, roots, a flower, vines and a fruiting canopy.
+Every phase from adult on adds a layer: glow, forehead gem, outer glow,
+orbiting sparks, shock wave, crown, halo, starfield, nebula, rays with a
+brighter palette, and at eternal all the stars and a shimmering palette.
+Every frame of the loop shown is pre-rendered once into offscreen canvases
+when the form, activity or look changes (well under 50 ms a form); one timer
+at 9 frames a second only blits, stops while the tab is hidden, and never
+runs under reduced motion (frame 0, no moments).
+
+Activities: one table, `DOING` in `core/creature_art.py`, maps every tool
+name (core.tools and the lent ones) and every urge to an activity; anything
+else is thinking. In a wake an EXAM, PLAY or PRUNE urge shows its activity
+whatever the tool; otherwise the live tool decides, then two or more lanes,
+then the urge. Each activity is an 8 frame loop with a prop: writing code
+(keyboard, flying symbols), reading files (book), running Python (machine,
+progress bar, gear), searching the web (magnifier, globe), exam (paper,
+pencil, sweat), lanes (small copies at work), a core change (blueprint),
+talking (speech bubble), pruning (broom), repair and tune (wrench, sparks),
+exploring (map, compass), play (ball), study (a scroll folded smaller),
+downloading (a falling box), waiting for the model node (spinning orb),
+finish (a stamp and seal). Outside a wake: sick while the model server does
+not answer (pale, shivering, thermometer), asleep (breathing, z marks), idle,
+and for one poll after a new journal row: happy (kept: jump, confetti), sad
+(reverted: drooping, rain cloud) or out of time (hourglass). A finish
+followed by another tool in the same wake means the finish gate refused it:
+startled (red X) for that poll. Idle rotates every 30 to 60 s through idle,
+stretch, yawn, look around and a hobby per species; asleep through two dream
+bubbles that picture what its last wakes did. The status line says it in
+words, for example "Neuronoo is writing code (wake 114)".
+
+Lineage: at the first status read at or past the adult phase the core reads
+the whole history once, page by page, and decides: a run of 40 kept wakes
+with no revert is a Sentinel; otherwise each wake counts for the families it
+shows (EXAM or STUDY Scholar, EXPLORE Wanderer, PRUNE or HEAL-REPAIR
+Guardian, PLAY Trickster, two or more lanes Weaver, a change under `self/`
+Alchemist) and the leader wins with more than a third of the wakes, else
+Weaver. It is written into `state/creature.json` once and never changed; an
+older file is upgraded in place, and a lineage this version does not know is
+logged and decided again. From the adult form each lineage paints its accent
+and wears a signature part (spectacles, scarf, shoulder plates, striped tail,
+spool and thread, flask, forehead band); its final form adds its own (rune
+ring and book, wings, chest shield and horns, three tails, linked orbs,
+third eye and bubbles, chest gem and crest).
+
+Moments, each for one poll: a phase or form change plays a transformation
+(flash, the old form dissolving into the new, a burst) and the line says
+"Neuronoo evolved into a Scholar elder!"; every 1,000 wakes fireworks; one
+poll in 200 a rare golden shimmer. `tools/creature_preview.py` writes a local
+HTML page with every species in every form and every activity loop.
 
 ## 12. Phases
 

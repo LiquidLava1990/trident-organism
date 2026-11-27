@@ -95,11 +95,17 @@ behalf. Only you can change this address: the organism cannot.
   pixel creature that is yours alone. Setup picks its kind (one of five) and
   its name once, at random, and keeps them for life in `state\creature.json`;
   the organism cannot change them. It grows slowly with the organism, from an
-  egg through fifteen life phases in 80 steps (the last at wake 50,000, a new
-  form about every doubling of wakes), and shows how it is: thinking
-  while a wake runs, asleep between wakes, sick while the model server does
-  not answer, happy for a moment when a wake keeps a change. Delete
-  `state\creature.json` and a new one hatches.
+  egg through fifteen life phases in 80 steps (the last at wake 50,000), and
+  its body changes shape seven times on the way. At the adult phase it takes
+  a lineage from how the organism has lived so far (Scholar, Wanderer,
+  Guardian, Trickster, Weaver, Alchemist or Sentinel), which shapes its look
+  for good. It shows what the organism is doing with a little animation for
+  each: writing code, reading, running Python, searching the web, taking an
+  exam, working with lanes, talking to you, pruning, repairing, exploring,
+  playing, sleeping and dreaming, and more; it evolves with a flash when it
+  reaches a new form. Delete `state\creature.json` and a new one hatches. To
+  see every form and animation without the organism, run
+  `python tools\creature_preview.py` and open the page it names.
 - **Its goal** is in `body\OBJECTIVE.md`. The default is ambitious. Rewrite it
   to say what you want.
 - **Talk to it** in the Chat box. Give it files by dropping them in

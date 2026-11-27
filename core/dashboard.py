@@ -34,7 +34,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from core.alarms import mind_failing_since
-from core.creature import creature_status
+from core.creature import creature_status, every_history_row
 from core.dashboard_pages import FIRST_MODEL, JOURNAL_PAGE, OWNER_ONLY_PAGE, PAGE, PAGE_POLL_HEADER, SETTINGS_PAGE
 from core.driver import organism_books, steer_status
 from core.exams import world_status
@@ -189,7 +189,7 @@ def build_status(org: Organism, thread: ChatThread) -> dict[str, object]:
         "selfapply": _guarded_panel(lambda: selfapply_status(org.paths, org.settings.storage.jsonl_max_bytes)),
         "rsi": _guarded_panel(lambda: measure(org.paths, org.settings).as_dict()),
         "mind": {"base_url": org.settings.model.base_url, "failing_since": mind_failing_since(org.paths)},
-        "creature": _guarded_panel(lambda: creature_status(org.paths, history)),
+        "creature": _guarded_panel(lambda: creature_status(org.paths, history, lambda: every_history_row(org.journal.history))),
     } | steer_status(org.paths, org.settings, speed_log(org.paths, org.settings.storage.jsonl_max_bytes), organism_books(org))
     status["driver"] = _driver_schedule(status.get("driver"), org.settings.steer.driver_every)
     return status

@@ -1230,10 +1230,17 @@ carries `creature`: species, name, born and progress (the newest wake number
 the history holds, which only goes up; no new route, no new polling). The Home
 script draws it as inline SVG with one timer (6 frames a second, stopped while
 the tab is hidden, frame 0 under reduced motion), 4 frames per mood loop. Its
-growth is `growthThreshold` in the script: 52 steps, each needing 1.15 times
-the progress of the one before (the last step is reached at about 8,300
-wakes), in eight phases (egg, hatchling, youngling, juvenile, adult, elder,
-ancient, mythic) that each add a feature. The mood comes from the same poll:
+growth is `growthThreshold` in the script (P-47): 80 steps, each needing the
+same ratio (about 1.116, solved once at load) more progress than the one
+before, so the last step is reached at wake 50,000 (`GROWTH_LAST_NEED`), in
+fifteen phases that begin near wake 2, 8, 25, 80, 150, 300, 600, 1,200,
+2,500, 5,000, 10,000, 20,000, 35,000 and 50,000: egg, hatchling, youngling,
+juvenile, adult, elder, sage, ancient, titan, mythic, celestial, astral,
+cosmic, radiant, eternal. Each adds a feature on top of the earlier ones:
+crest, markings, glow (adult), forehead gem, second glow ring, orbiting
+sparks, shock wave along the ground, crown, halo, starfield, drifting
+nebula, corner rays with a brighter palette, and a denser starfield with a
+shimmering palette. The mood comes from the same poll:
 the model server not answering is sick, a wake in progress is thinking,
 sleeping is asleep, paused is idle with a badge, and a newly kept wake is
 happy for that poll.

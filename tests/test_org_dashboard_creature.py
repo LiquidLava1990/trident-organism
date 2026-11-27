@@ -1,7 +1,8 @@
 """P-46: the living pixel creature, the first card on Home. One creature per install, for life: its species (one of five)
 and its name (a stem and an ending) are picked once by the core with `secrets`, kept in state/creature.json and carried
 by /api/status. The Home script draws it as pixel art that moves like a GIF (one timer), grows over a long curve of
-steps and phases from the wake count, and shows a mood taken from the status the page already polls.
+steps and phases from the wake count, and shows a mood taken from the status the page already polls. P-47 stretches
+the curve to wake 50,000 and gives every phase past adult a layer of its own.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from test_org_dashboard_journal import NODE_PAGE_STUB, page_scripts, run_page_sc
 from test_org_dashboard_owner import OwnerCase
 
 from core.creature import ENDINGS, STEMS, load_creature
-from core.creature_art import ART, GRID, POSES, SPECIES
+from core.creature_art import ART, GRID, KIT, POSES, SPECIES
 from core.dashboard import build_status
 from core.dashboard_pages import JOURNAL_PAGE, PAGE, SETTINGS_PAGE
 from core.install import setup
@@ -195,6 +196,18 @@ class CreatureArtTests(unittest.TestCase):
                 self.assertEqual([len(row) for row in pose["rows"]], [GRID] * GRID, species)
             self.assertTrue(art["label"].strip(), species)
 
+    def test_the_aura_data_fits_the_grid_and_loops_with_the_frames(self) -> None:
+        loop = len(KIT["loops"]["idle"])
+        rays = [point for ray in KIT["rays"] for point in ray]
+        dust = [point for frame in KIT["dust"] for point in frame]
+        for x, y in [*KIT["halo"], *KIT["stars"], *KIT["orbit"], *rays, *dust]:
+            self.assertTrue(0 <= x < GRID and 0 <= y < GRID, (x, y))
+        self.assertEqual(len(KIT["dust"]), loop, "the shock wave rolls once a loop")
+        self.assertEqual(len(KIT["rays"]), 4, "a ray from each corner")
+        self.assertEqual({len(ray) for ray in KIT["rays"]}, {5})
+        self.assertEqual(len(KIT["stars"]) % 2, 0, "half the stars show first, all of them at the last phase")
+        self.assertEqual(len({tuple(star) for star in KIT["stars"]}), len(KIT["stars"]), "no star twice")
+
 
 class CreatureCardMarkupTests(unittest.TestCase):
     def test_the_card_is_first_in_the_grid_above_the_chat_card(self) -> None:
@@ -229,7 +242,9 @@ class CreatureCardMarkupTests(unittest.TestCase):
 
 CREATURE_CASES = r"""
 const MOODS = ['idle', 'thinking', 'asleep', 'sick', 'happy'];
-const PHASES = ['egg', 'hatchling', 'youngling', 'juvenile', 'adult', 'elder', 'ancient', 'mythic'];
+const PHASES = ['egg', 'hatchling', 'youngling', 'juvenile', 'adult', 'elder', 'sage', 'ancient', 'titan', 'mythic', 'celestial', 'astral', 'cosmic', 'radiant', 'eternal'];
+const PHASE_WAKES = [1, 2, 8, 25, 80, 150, 300, 600, 1200, 2500, 5000, 10000, 20000, 35000, 50000];
+const LAST_NEED = 50000;
 const plain = value => JSON.parse(JSON.stringify(value));
 const quote = value => JSON.stringify(value);
 const status = (over = {}) => ({live: {state: 'sleeping', wake: 107, urge: 'IMPROVE'}, paused: false, journal: [],
@@ -245,18 +260,25 @@ async function growthCase() {
   const page = await openHome({status: status()});
   const need = step => page.run('growthThreshold(' + step + ')');
   const steps = page.run('CREATURE_STEPS');
-  assert.ok(steps >= 30, 'at least 30 steps, not ' + steps);
+  const ratio = page.run('GROWTH_RATIO');
+  assert.strictEqual(page.run('GROWTH_LAST_NEED'), LAST_NEED);
+  assert.ok(steps >= 75 && steps <= 85, 'about 80 steps, not ' + steps);
+  assert.ok(ratio > 1.05 && ratio < 1.2, 'a steady ratio, not ' + ratio);
   const gaps = [];
   for (let step = 2; step <= steps; step++) gaps.push(need(step) - need(step - 1));
   assert.strictEqual(need(1), 0, 'step 1 needs no progress');
-  gaps.forEach((gap, index) => { if (index) assert.ok(Math.abs(gap / gaps[index - 1] - 1.15) < 1e-9, 'each step needs 15 percent more, step ' + (index + 2)); });
-  assert.ok(gaps[0] > 0 && gaps[1] > gaps[0], 'the gaps widen');
+  assert.ok(Math.abs(need(steps) / LAST_NEED - 1) < 0.01, 'the last step comes at wake ' + LAST_NEED + ', not ' + need(steps));
+  assert.strictEqual(page.run('growthStep(' + LAST_NEED + ')'), steps, 'wake 50,000 is the last step');
+  assert.ok(page.run('growthStep(' + LAST_NEED * 0.9 + ')') < steps, 'wake 45,000 is not yet');
+  assert.ok(page.run('growthStep(3)') >= 2, 'step 2 or 3 is reached by wake 3');
+  gaps.forEach((gap, index) => { if (index) assert.ok(Math.abs(gap / gaps[index - 1] - ratio) < 1e-9, 'each step needs the same ratio more, step ' + (index + 2)); });
+  assert.ok(gaps[0] > 0 && gaps.every((gap, index) => !index || gap > gaps[index - 1]), 'the gaps widen');
   const walked = plain(page.run('Array.from({length: ' + (Math.ceil(need(steps)) + 60) + '}, (_, progress) => growthStep(progress))'));
   walked.forEach((step, index) => { if (index) assert.ok(step === walked[index - 1] || step === walked[index - 1] + 1, 'one step at a time at ' + index); });
   assert.deepStrictEqual([walked[0], walked[walked.length - 1]], [1, steps]);
   for (let step = 1; step <= steps; step++) assert.strictEqual(page.run('growthStep(' + Math.ceil(need(step)) + ')'), step, 'each step is reached');
   for (const bad of ['undefined', 'null', 'NaN', '-3', "'x'", '({})']) assert.strictEqual(page.run('growthStep(' + bad + ')'), 1, bad);
-  assert.ok(need(steps) >= 5000 && need(steps) - need(steps - 1) >= 1000, 'the last steps take thousands: ' + need(steps));
+  assert.ok(need(steps) - need(steps - 1) >= 4000, 'the last step alone takes thousands: ' + (need(steps) - need(steps - 1)));
   assert.ok(page.run('growthSize(' + steps + ')') <= 148 && page.run('growthSize(1)') >= 32, 'the sprite fits the card');
   for (let step = 2; step <= steps; step++) assert.ok(page.run('growthSize(' + step + ')') > page.run('growthSize(' + (step - 1) + ')'), 'grows at step ' + step);
 }
@@ -265,18 +287,25 @@ async function phaseCase() {
   const page = await openHome({status: status()});
   const phases = plain(page.run('CREATURE_PHASES'));
   const steps = page.run('CREATURE_STEPS');
+  const need = step => page.run('growthThreshold(' + step + ')');
+  const adult = PHASES.indexOf('adult');
+  assert.ok(phases.length >= 14, 'at least 14 phases, not ' + phases.length);
   assert.deepStrictEqual(phases.map(phase => phase.name), PHASES);
   assert.strictEqual(phases[0].from, 1);
   const name = step => page.run('growthPhase(' + step + ').name');
   phases.forEach((phase, index) => {
     assert.strictEqual(name(phase.from), phase.name, 'the first step of ' + phase.name);
     if (!index) return;
-    assert.ok(phase.from > phases[index - 1].from + 1, phase.name + ' lasts more than one step');
+    assert.ok(phase.from > phases[index - 1].from + 1, phases[index - 1].name + ' lasts more than one step');
     assert.strictEqual(name(phase.from - 1), phases[index - 1].name, 'the step before ' + phase.name);
+    assert.ok(Math.abs(need(phase.from) / PHASE_WAKES[index] - 1) < 0.1, phase.name + ' begins near wake ' + PHASE_WAKES[index] + ', not ' + need(phase.from));
+    if (index > adult) assert.ok(need(phase.from) / need(phases[index - 1].from) < 2.4, phase.name + ' comes about every doubling of wakes');
   });
-  assert.strictEqual(name(steps), 'mythic');
+  const last = phases[phases.length - 1];
+  assert.ok(last.from <= steps, 'the last phase starts at or before the last step');
+  assert.strictEqual(name(steps), last.name);
   assert.strictEqual(name(0), 'egg');
-  assert.ok(Math.ceil(page.run('growthThreshold(' + phases[1].from + ')')) <= 5, 'the egg hatches within the first few wakes');
+  assert.ok(Math.ceil(need(phases[1].from)) <= 3, 'the egg hatches within the first 3 wakes');
 }
 
 async function framesCase() {
@@ -292,6 +321,7 @@ async function framesCase() {
       const loop = frames(species, mood);
       const where = species + ' ' + mood;
       assert.ok(loop.length >= 4, where + ' has at least 4 frames');
+      assert.strictEqual(loop.length, page.run('CREATURE_LOOP'), where + ' loops as the drifting layers expect');
       assert.ok(new Set(loop.map(frame => frame.join('/'))).size >= 2, where + ' moves');
       const palette = plain(page.run('creaturePalette(' + quote(species) + ',' + quote(mood) + ')'));
       for (const frame of loop) {
@@ -310,6 +340,7 @@ async function sceneCase() {
   const page = await openHome({status: status()});
   const phases = plain(page.run('CREATURE_PHASES'));
   const lastStep = index => (phases[index + 1] ? phases[index + 1].from - 1 : page.run('CREATURE_STEPS'));
+  const firstOf = phaseName => phases.find(phase => phase.name === phaseName).from;
   const scene = (species, mood, step) => plain(page.run('creatureScene(' + quote(species) + ',' + quote(mood) + ',0,' + step + ')')).join('/');
   for (const species of payload.species) {
     for (const mood of MOODS) {
@@ -318,9 +349,47 @@ async function sceneCase() {
     phases.slice(1).forEach((phase, offset) => assert.strictEqual(scene(species, 'idle', phase.from), scene(species, 'idle', lastStep(offset + 1)), species + ' keeps its look over ' + phase.name));
     assert.ok(!/e/.test(scene(species, 'idle', 1)), species + ' egg has no eyes');
     assert.ok(/e/.test(scene(species, 'idle', phases[1].from)), species + ' hatchling has eyes');
-    assert.ok(!/y/.test(scene(species, 'idle', phases[6].from)) && /y/.test(scene(species, 'idle', phases[7].from)), species + ' a crown only at the end');
+    assert.ok(!/y/.test(scene(species, 'idle', firstOf('titan'))) && /y/.test(scene(species, 'idle', firstOf('mythic'))), species + ' the crown comes with the mythic phase');
     assert.notStrictEqual(scene(species, 'idle', 1), scene(species, 'idle', 2), species + ' the egg cracks before it hatches');
   }
+}
+
+async function evolveCase() {
+  const page = await openHome({status: status()});
+  const phases = plain(page.run('CREATURE_PHASES'));
+  const adult = PHASES.indexOf('adult');
+  const loop = page.run('CREATURE_LOOP');
+  const scene = (species, mood, index, step) => plain(page.run('creatureScene(' + quote(species) + ',' + quote(mood) + ',' + index + ',' + step + ')'));
+  for (const species of payload.species) {
+    const palette = plain(page.run('creaturePalette(' + quote(species) + ', "idle")'));
+    for (const mood of MOODS) {
+      for (let at = adult + 1; at < phases.length; at++) {
+        for (let index = 0; index < loop; index++) {
+          const now = scene(species, mood, index, phases[at].from).join('/');
+          const before = scene(species, mood, index, phases[at - 1].from).join('/');
+          assert.notStrictEqual(now, before, species + ' ' + mood + ' frame ' + index + ' looks the same at ' + phases[at].name + ' as at ' + phases[at - 1].name);
+        }
+      }
+    }
+    for (const phase of phases) for (let index = 0; index < loop; index++) {
+      const cells = scene(species, 'idle', index, phase.from);
+      assert.deepStrictEqual(cells.map(row => row.length), Array(16).fill(16), species + ' ' + phase.name + ' is one grid size');
+      for (const cell of cells.join('')) assert.ok(cell === '.' || palette[cell], species + ' ' + phase.name + ' has a colour for ' + cell);
+    }
+  }
+}
+
+async function paletteCase() {
+  const page = await openHome({status: status()});
+  const palette = (mood, phase, index) => plain(page.run('creaturePalette("blob", ' + quote(mood) + ', ' + quote(phase) + ', ' + index + ')'));
+  const plainPalette = palette('idle', '', 0);
+  for (const phase of PHASES.slice(0, PHASES.indexOf('radiant'))) assert.deepStrictEqual(palette('idle', phase, 0), plainPalette, phase + ' keeps its own colours');
+  assert.notStrictEqual(palette('idle', 'radiant', 0).b, plainPalette.b, 'radiant is brighter');
+  assert.deepStrictEqual(palette('idle', 'radiant', 0), palette('idle', 'radiant', 1), 'radiant holds one colour');
+  const body = [0, 1, 2, 3].map(index => palette('idle', 'eternal', index).b);
+  assert.strictEqual(new Set(body).size, 4, 'eternal shimmers through four colours: ' + body);
+  assert.strictEqual(palette('idle', 'eternal', 0).e, plainPalette.e, 'the eyes keep their colour');
+  assert.notStrictEqual(palette('sick', 'eternal', 0).b, palette('idle', 'eternal', 0).b, 'a sick one is still tinted');
 }
 
 async function moodCase() {
@@ -437,7 +506,7 @@ async function motionCase() {
 }
 
 (async () => {
-  for (const run of [growthCase, phaseCase, framesCase, sceneCase, moodCase, renderCase, textCase, happyCase, motionCase]) {
+  for (const run of [growthCase, phaseCase, framesCase, sceneCase, evolveCase, paletteCase, moodCase, renderCase, textCase, happyCase, motionCase]) {
     try { await run(); } catch (error) { error.message = run.name + ': ' + error.message; throw error; }
   }
   console.log('ok');

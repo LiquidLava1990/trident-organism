@@ -18,7 +18,14 @@ ART[species]:
 
 KIT: the eyes and mouths every species wears, the four-frame loop of each mood (pose, eyes, mouth and the extra that
 plays beside the creature), the extras themselves (a patch of cells at a place, per frame), the egg with its four
-wobble frames and its crack, and the places the ancient phase's two sparkles circle through.
+wobble frames and its crack, and the places the layers past adult are drawn at (P-47). Those layers only ever fill
+empty cells around the body, so they are the same for every species:
+
+  orbit  the four places the ancient phase's two sparkles circle through
+  dust   the titan's shock wave along the bottom row, one list of cells per frame, rolling out from the middle
+  halo   the celestial halo above the head, in order along its arc (a bright cell travels along it)
+  stars  the astral starfield; the first half shows at the astral phase, all of them at the eternal one
+  rays   the radiant's four rays, one per corner, from the corner inward (they grow and shrink)
 """
 
 from __future__ import annotations
@@ -603,6 +610,23 @@ KIT: dict[str, Any] = {
     ],
     "crack": [[8, 5, "c"], [7, 6, "c"], [8, 7, "c"], [7, 8, "c"], [8, 9, "c"], [7, 10, "c"]],
     "orbit": [[1, 3], [14, 3], [14, 13], [1, 13]],
+    "dust": [
+        [[7, 15], [8, 15]],
+        [[5, 15], [6, 15], [9, 15], [10, 15]],
+        [[3, 15], [4, 15], [11, 15], [12, 15]],
+        [[1, 15], [2, 15], [13, 15], [14, 15]],
+    ],
+    "halo": [[4, 1], [5, 0], [6, 0], [7, 0], [8, 0], [9, 0], [10, 0], [11, 1]],
+    "stars": [
+        [2, 1], [13, 2], [0, 7], [15, 8], [1, 5], [14, 5],
+        [3, 0], [12, 0], [0, 2], [15, 3], [0, 10], [15, 11],
+    ],
+    "rays": [
+        [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]],
+        [[15, 0], [14, 1], [13, 2], [12, 3], [11, 4]],
+        [[0, 15], [1, 14], [2, 13], [3, 12], [4, 11]],
+        [[15, 15], [14, 14], [13, 13], [12, 12], [11, 11]],
+    ],
 }
 
 SPECIES: tuple[str, ...] = tuple(ART)  # the species the core picks from, in this order

@@ -95,7 +95,8 @@ behalf. Only you can change this address: the organism cannot.
   pixel creature that is yours alone. Setup picks its kind (one of five) and
   its name once, at random, and keeps them for life in `state\creature.json`;
   the organism cannot change them. It grows slowly with the organism, from an
-  egg through eight life phases in 52 steps, and shows how it is: thinking
+  egg through fifteen life phases in 80 steps (the last at wake 50,000, a new
+  form about every doubling of wakes), and shows how it is: thinking
   while a wake runs, asleep between wakes, sick while the model server does
   not answer, happy for a moment when a wake keeps a change. Delete
   `state\creature.json` and a new one hatches.

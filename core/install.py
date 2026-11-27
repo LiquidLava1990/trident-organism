@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Protocol
 
 from core import discover, fence, winproc
+from core.creature import load_creature
 from core.pores import discover_pores, doctor_report
 from core.errors import InstanceError, SandboxError, SetupError
 from core.exams import world_status
@@ -172,6 +173,7 @@ def setup(
     for folder in (paths.state, paths.logs, paths.root / "sandbox"):
         folder.mkdir(parents=True, exist_ok=True)
     ensure_permissions(paths.permissions)
+    load_creature(paths)  # this install's one creature is picked here, once, and kept for life
     birth(paths, BodyRepo(resolve_git(settings.external.git_exe), paths.body_git, paths.body))
     sandbox.provision()
     cortex = import_seed(paths, cortex_repo(paths, settings))

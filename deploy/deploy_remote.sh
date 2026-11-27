@@ -274,6 +274,11 @@ release() {
   "
 }
 
+# Found here, once, in this shell: a name found inside a $(...) subshell is lost when it ends.
+case "${1:-}" in
+  hold|release|where|push|setup|doctor|status|report|test|start|stop) find_host ;;
+esac
+
 case "${1:-}" in
   hold) hold ;;
   release) release ;;

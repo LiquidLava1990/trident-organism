@@ -391,15 +391,18 @@ class F28JournalHttpTests(DashboardCase):
 
 
 # The stubbed page every page script behaviour test runs in: openPage(scripts, route) gives the page, its fetch log
-# (paths), what each fetch sent (path and options) and the elements by id; settle() lets its promises run.
+# (paths), what each fetch sent (path and options), the timers it started ({handler, ms, cleared}), the document's
+# listeners and the elements by id; openPage(scripts, route, {reducedMotion: true}) is a visitor who asked for less
+# motion; settle() lets its promises run. A node's attributes are kept in attrs, and writing innerHTML throws.
 NODE_PAGE_STUB = r"""'use strict';
 const assert = require('assert');
 const vm = require('vm');
 const payload = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
 let registry = new Map();
 class FakeNode {
-  constructor(tag) { Object.assign(this, {tag, children: [], textContent: '', dataset: {}, style: {setProperty() {}}, listeners: {}, hidden: false, disabled: false, names: new Set()}); }
+  constructor(tag) { Object.assign(this, {tag, children: [], textContent: '', dataset: {}, style: {setProperty() {}}, listeners: {}, hidden: false, disabled: false, names: new Set(), attrs: {}}); }
   set id(value) { registry.set(value, this); }
+  set innerHTML(value) { throw new Error('the page wrote innerHTML: ' + value); }
   set className(value) { this.names = new Set(String(value).split(/\s+/).filter(Boolean)); }
   get className() { return [...this.names].join(' '); }
   get classList() { const names = this.names; return {toggle: (name, on) => (on ?? !names.has(name)) ? names.add(name) : names.delete(name), add: name => names.add(name), remove: name => names.delete(name), contains: name => names.has(name)}; }
@@ -407,21 +410,27 @@ class FakeNode {
   prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   addEventListener(type, handler) { this.listeners[type] = handler; }
-  setAttribute() {}
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
   getBoundingClientRect() { return {top: 100000}; }
 }
-function openPage(scripts, route) {
+function openPage(scripts, route, options = {}) {
   registry = new Map();
   const log = [];
   const sent = [];
+  const timers = [];
+  const listeners = {};
   const document = {getElementById: id => registry.get(id) || (new FakeNode('div').id = id, registry.get(id)), createElement: tag => new FakeNode(tag),
-    createElementNS: (ns, tag) => new FakeNode(tag), createTextNode: text => ({textContent: String(text)}), querySelector: () => ({content: ''}), body: new FakeNode('body')};
+    createElementNS: (ns, tag) => new FakeNode(tag), createTextNode: text => ({textContent: String(text)}), querySelector: () => ({content: ''}), body: new FakeNode('body'),
+    hidden: false, addEventListener: (type, handler) => { listeners[type] = handler; }};
   const fetch = async (path, options) => { log.push(path); sent.push({path, options}); const [status, body] = route(path); return {ok: status < 400, status, json: async () => body}; };
   const context = vm.createContext({document, fetch, console, Node: FakeNode, innerHeight: 800, IntersectionObserver: class { observe() {} },
-    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {}, location: {reload() { log.push('reload'); }}, confirm: () => false});
+    setInterval: (handler, ms) => { timers.push({handler, ms, cleared: false}); return timers.length; }, clearInterval: id => { if (timers[id - 1]) timers[id - 1].cleared = true; },
+    setTimeout: () => 1, clearTimeout() {}, matchMedia: () => ({matches: Boolean(options.reducedMotion), addEventListener() {}}),
+    location: {reload() { log.push('reload'); }}, confirm: () => false});
   context.window = context;
   for (const script of scripts) vm.runInContext(script, context);
-  return {context, log, sent, run: code => vm.runInContext(code, context), byId: id => document.getElementById(id)};
+  return {context, log, sent, timers, document, listeners, run: code => vm.runInContext(code, context), byId: id => document.getElementById(id)};
 }
 const settle = async () => { for (let turn = 0; turn < 30; turn++) await new Promise(resolve => setImmediate(resolve)); };
 """

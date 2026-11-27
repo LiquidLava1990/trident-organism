@@ -52,6 +52,7 @@ added to the living organism without stopping it for long.
     snapshot.py  body git snapshots and revert
     vitals.py    vital signs, energy accounting, urge selection, budgets
     dashboard.py local web dashboard
+    creature.py  the install's one creature, picked once for life (section 11)
     world/       the World: task families (section 9)
   body/        the organism. Its own git repo, created at birth.
     OBJECTIVE.md MEASURE/ self/ memory/ seeds/ work/ world/ downloads/
@@ -1218,6 +1219,24 @@ script's `X-Organism-Page` header count as an open page: a tab from an older
 build never reloads itself, so it must not stop a new window. When the
 dashboard does not listen within the wait, `open --if-none` opens the window
 anyway and writes why to `logs/organism.log`.
+The creature (P-46: `core/creature.py`, `core/creature_art.py`,
+`core/creature_page.py`): the first card on Home is one pixel creature per
+install, for life. Setup, or the first status read, picks its species (one of
+five) and its name (a stem and an ending) with `secrets` and writes them with
+the birth time to `state/creature.json`, whole or not at all; a valid file is
+never rewritten, and a damaged one is replaced and logged by name. `state/` is
+outside the sandbox and no tool or option reaches the file. `/api/status`
+carries `creature`: species, name, born and progress (the newest wake number
+the history holds, which only goes up; no new route, no new polling). The Home
+script draws it as inline SVG with one timer (6 frames a second, stopped while
+the tab is hidden, frame 0 under reduced motion), 4 frames per mood loop. Its
+growth is `growthThreshold` in the script: 52 steps, each needing 1.15 times
+the progress of the one before (the last step is reached at about 8,300
+wakes), in eight phases (egg, hatchling, youngling, juvenile, adult, elder,
+ancient, mythic) that each add a feature. The mood comes from the same poll:
+the model server not answering is sick, a wake in progress is thinking,
+sleeping is asleep, paused is idle with a badge, and a newly kept wake is
+happy for that poll.
 
 ## 12. Phases
 

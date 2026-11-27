@@ -244,6 +244,11 @@ class Paths:
         """When this run's dashboard started listening and when an owner page last polled it (core.owner_key)."""
         return self._state("dashboard_page.json")
 
+    @property
+    def creature(self) -> Path:
+        """The one creature of this install, picked once for life: species, name and birth time (core.creature)."""
+        return self._state("creature.json")
+
 
 # ---------------------------------------------------------------- permissions
 

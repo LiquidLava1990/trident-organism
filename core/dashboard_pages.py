@@ -8,11 +8,14 @@ markup; the only serialisation in the scripts is the body of a POST. Every page 
 while nothing answers they show one waiting line, a status naming another start (@@START@@) reloads the page once
 (its POST token is stale), and a 403 shows the Desktop icon line and stops polling. Every status poll carries
 PAGE_POLL_HEADER: core.dashboard counts only such polls as an open page, since an older build's page never reloads itself.
+Home's first card is the creature (core.creature_page): its status block is drawn from the same poll, with no polling of its own.
 """
 
 from __future__ import annotations
 
-FIRST_MODEL = "First Model The Server Offers"  # the Model card's choice for an empty model name (core.llm)
+from core.creature_page import CREATURE_CARD, CREATURE_SCRIPT, CREATURE_STYLE
+
+FIRST_MODEL ="First Model The Server Offers"  # the Model card's choice for an empty model name (core.llm)
 PAGE_POLL_HEADER = "X-Organism-Page"  # marks this build's status polls: only those count as an open page (core.owner_key)
 
 STYLE =r"""<style>
@@ -1633,6 +1636,7 @@ async function refresh() {
     const status = await fetchStatus();
     renderTopbar(status);
     for (const panel of PANELS) renderPanel(panel, status);
+    renderCreature(status);
   } catch (error) {
     renderTopbar(null);
   } finally {
@@ -2034,10 +2038,11 @@ OBJECTIVE_CARD = (
 )
 
 PAGE = (
-    _head("Trident Organism", HOME_STYLE)
+    _head("Trident Organism", HOME_STYLE + "\n" + CREATURE_STYLE)
     + _topbar("Home")
     + '<div id="alarms" class="alarms" role="alert" hidden></div>\n'
     + '<div id="mind-notice" class="alarms" role="status" hidden></div>\n<main class="grid">\n'
+    + CREATURE_CARD
     + CHAT_CARD
     + _card("Now", "now-body", "now")
     + STATS_STRIP
@@ -2054,7 +2059,7 @@ PAGE = (
     + OBJECTIVE_CARD
     + _card("Permissions", "permissions-body", extra='<span class="badge">Read Only</span>')
     + "</main>\n"
-    + COMMON_SCRIPT + "\n" + JOURNAL_ENTRY_SCRIPT + "\n" + HOME_SCRIPT + "\n</body></html>\n"
+    + COMMON_SCRIPT + "\n" + JOURNAL_ENTRY_SCRIPT + "\n" + CREATURE_SCRIPT + "\n" + HOME_SCRIPT + "\n</body></html>\n"
 )
 
 JOURNAL_PAGE = (

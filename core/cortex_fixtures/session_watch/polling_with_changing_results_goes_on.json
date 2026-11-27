@@ -1,0 +1,66 @@
+{
+ "source": "core/lanes.py RepeatGuard: a changing result never counts",
+ "input": {
+  "calls": [
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:0"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:1"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:2"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:3"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:4"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:5"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:6"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:7"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:8"
+   }
+  ],
+  "step": 9,
+  "warned": true,
+  "step_floor": 8,
+  "note_cap": 1000
+ },
+ "expect": {
+  "equals": {
+   "action": "go"
+  }
+ },
+ "reference": {
+  "action": "go",
+  "note": "",
+  "reason": ""
+ }
+}

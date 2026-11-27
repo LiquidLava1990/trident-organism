@@ -1,0 +1,150 @@
+{
+ "source": "tests/test_org_tuning.py::test_a_busy_node_lengthens_the_wake_interval_whatever_the_yield",
+ "input": {
+  "records": [],
+  "recent": [
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   },
+   {
+    "loop": "improve",
+    "verdict": "BETTER",
+    "gain": 1.0,
+    "before": null,
+    "after": null
+   }
+  ],
+  "node_load": 1.5,
+  "slowed": false,
+  "window": 10,
+  "options": {
+   "max_steps": {
+    "value": 200,
+    "low": 1,
+    "high": 2000,
+    "kind": "int"
+   },
+   "wake_timeout_s": {
+    "value": 3600.0,
+    "low": 60,
+    "high": 86400,
+    "kind": "float"
+   },
+   "lane_max_steps": {
+    "value": 80,
+    "low": 1,
+    "high": 1000,
+    "kind": "int"
+   },
+   "lane_timeout_s": {
+    "value": 1200.0,
+    "low": 30,
+    "high": 86400,
+    "kind": "float"
+   },
+   "wake_interval_s": {
+    "value": 60.0,
+    "low": 0,
+    "high": 86400,
+    "kind": "float"
+   },
+   "exam_every": {
+    "value": 5,
+    "low": 1,
+    "high": 100,
+    "kind": "int"
+   }
+  }
+ },
+ "expect": {
+  "equals": {
+   "moves.0.option": "wake_interval_s"
+  },
+  "at_least": {
+   "moves.0.value": 61.0
+  }
+ },
+ "reference": {
+  "moves": [
+   {
+    "option": "wake_interval_s",
+    "value": 75.0,
+    "reason": "0% of recent wakes failed, 100% produced a gain, the model node at 150% of its busy ceiling"
+   }
+  ]
+ }
+}

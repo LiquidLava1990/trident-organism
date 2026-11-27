@@ -1,0 +1,101 @@
+{
+ "source": "core/lanes.py RepeatGuard: two calls in strict alternation",
+ "input": {
+  "calls": [
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:bb"
+   },
+   {
+    "tool": "list_dir",
+    "args": "{\"path\": \".\"}",
+    "result": "sha256:cc"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:bb"
+   },
+   {
+    "tool": "list_dir",
+    "args": "{\"path\": \".\"}",
+    "result": "sha256:cc"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:bb"
+   },
+   {
+    "tool": "list_dir",
+    "args": "{\"path\": \".\"}",
+    "result": "sha256:cc"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:bb"
+   },
+   {
+    "tool": "list_dir",
+    "args": "{\"path\": \".\"}",
+    "result": "sha256:cc"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:bb"
+   },
+   {
+    "tool": "list_dir",
+    "args": "{\"path\": \".\"}",
+    "result": "sha256:cc"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:bb"
+   },
+   {
+    "tool": "list_dir",
+    "args": "{\"path\": \".\"}",
+    "result": "sha256:cc"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:bb"
+   },
+   {
+    "tool": "list_dir",
+    "args": "{\"path\": \".\"}",
+    "result": "sha256:cc"
+   },
+   {
+    "tool": "wait_lanes",
+    "args": "{}",
+    "result": "sha256:bb"
+   },
+   {
+    "tool": "list_dir",
+    "args": "{\"path\": \".\"}",
+    "result": "sha256:cc"
+   }
+  ],
+  "step": 16,
+  "warned": true,
+  "step_floor": 8,
+  "note_cap": 1000
+ },
+ "expect": {
+  "equals": {
+   "action": "end"
+  }
+ },
+ "reference": {
+  "action": "end",
+  "note": "",
+  "reason": "repeated calls: wait_lanes {} and list_dir {\"path\": \".\"} alternated with the same results 8 times in a row"
+ }
+}

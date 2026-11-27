@@ -1,0 +1,179 @@
+{
+ "source": "tests/test_org_pace.py: the call budget follows the longest recent call",
+ "input": {
+  "calls": [
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   },
+   {
+    "seconds": 20.0,
+    "tokens": 400
+   }
+  ],
+  "call_deadline_s": 900.0,
+  "max_tokens": 16384,
+  "slow_rate": 20.0,
+  "max_call_s": 86400.0
+ },
+ "expect": {
+  "equals": {
+   "budget_s": 900.0
+  }
+ },
+ "reference": {
+  "budget_s": 900.0
+ }
+}

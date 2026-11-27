@@ -1,0 +1,68 @@
+{
+ "source": "tests/test_org_loops.py: force_next; core/loops.py LoopBook._forced",
+ "input": {
+  "candidates": [
+   {
+    "name": "improve",
+    "state": "live",
+    "since_seen": 1,
+    "yield": 2.0,
+    "feeds": [
+     "mastery"
+    ],
+    "alpha": 5.0,
+    "beta": 1.0,
+    "share_factor": 1.0
+   },
+   {
+    "name": "explore",
+    "state": "live",
+    "since_seen": 4,
+    "yield": 0.2,
+    "feeds": [
+     "curiosity"
+    ],
+    "alpha": 1.4,
+    "beta": 1.0,
+    "share_factor": 1.0
+   },
+   {
+    "name": "study",
+    "state": "live",
+    "since_seen": 2,
+    "yield": 0.5,
+    "feeds": [
+     "hunger"
+    ],
+    "alpha": 2.0,
+    "beta": 1.0,
+    "share_factor": 1.0
+   }
+  ],
+  "drives": {
+   "hunger": 0.4,
+   "curiosity": 0.7,
+   "mastery": 0.5
+  },
+  "stagnant": false,
+  "mandatory": {
+   "loop": "exam",
+   "reason": "forced by the driver: levels have not been measured for 12 wakes"
+  },
+  "fallback": {
+   "loop": "improve",
+   "reason": "the core's own pick: highest yield"
+  },
+  "spread_chance": 0.5,
+  "draw_seed": 7
+ },
+ "expect": {
+  "equals": {
+   "loop": "exam"
+  }
+ },
+ "reference": {
+  "loop": "exam",
+  "reason": "forced by the driver: levels have not been measured for 12 wakes"
+ }
+}

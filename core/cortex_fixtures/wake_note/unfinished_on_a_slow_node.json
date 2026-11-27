@@ -1,0 +1,25 @@
+{
+ "source": "core/wake.py _ending_note; core/speed.py lane_reminder is silent on a slow node",
+ "input": {
+  "facts": [
+   "Your last wake did not end with finish: time ran out. Plan this wake so it ends with finish."
+  ],
+  "char_cap": 4000,
+  "signals": {
+   "wakes": 3,
+   "lanes_peak": 1.0,
+   "lanes_allowed": 8,
+   "below_percent": 50,
+   "node_slow": true,
+   "last_verdict": "KEPT"
+  }
+ },
+ "expect": {
+  "equals": {
+   "text": ""
+  }
+ },
+ "reference": {
+  "text": ""
+ }
+}

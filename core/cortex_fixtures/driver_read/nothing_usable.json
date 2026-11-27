@@ -1,0 +1,54 @@
+{
+ "source": "tests/test_org_driver_repair.py::test_only_an_answer_with_nothing_usable_fails",
+ "input": {
+  "max_chars": 20000,
+  "caps": {
+   "text": 4000,
+   "short": 600,
+   "milestones": 7,
+   "budget_wakes": 1000,
+   "expires_wakes": 200,
+   "interventions": 20
+  },
+  "causes": [
+   "circles",
+   "easy checks",
+   "misread",
+   "starved",
+   "bloat",
+   "one idea",
+   "no intake",
+   "no finish",
+   "none"
+  ],
+  "milestone_states": [
+   "open",
+   "met",
+   "missed"
+  ],
+  "interventions": [
+   "loop_share",
+   "loop_state",
+   "force_next",
+   "set_option",
+   "lane_hint",
+   "birth",
+   "archive",
+   "tell_owner"
+  ],
+  "text": "{\"standing\": \"lost\", \"direction\": {\"text\": \"\"}, \"road\": [], \"interventions\": []}"
+ },
+ "expect": {
+  "equals": {
+   "answer": null
+  },
+  "contains": {
+   "error": "nothing in the answer can be used"
+  }
+ },
+ "reference": {
+  "answer": null,
+  "error": "nothing in the answer can be used: no direction text: the direction from before stays; no road: the road from before stays",
+  "dropped": []
+ }
+}

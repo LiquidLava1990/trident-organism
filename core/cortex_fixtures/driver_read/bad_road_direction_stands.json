@@ -1,0 +1,65 @@
+{
+ "source": "tests/test_org_driver_repair.py::test_a_bad_road_is_dropped_and_the_direction_stands",
+ "input": {
+  "max_chars": 20000,
+  "caps": {
+   "text": 4000,
+   "short": 600,
+   "milestones": 7,
+   "budget_wakes": 1000,
+   "expires_wakes": 200,
+   "interventions": 20
+  },
+  "causes": [
+   "circles",
+   "easy checks",
+   "misread",
+   "starved",
+   "bloat",
+   "one idea",
+   "no intake",
+   "no finish",
+   "none"
+  ],
+  "milestone_states": [
+   "open",
+   "met",
+   "missed"
+  ],
+  "interventions": [
+   "loop_share",
+   "loop_state",
+   "force_next",
+   "set_option",
+   "lane_hint",
+   "birth",
+   "archive",
+   "tell_owner"
+  ],
+  "text": "{\"standing\": \"Score 0 of 0, no World level. It has not started yet.\", \"moving\": false, \"diagnosis\": {\"cause\": \"none\", \"evidence\": \"wakes 1 to 5 show nothing yet\"}, \"road\": \"up\", \"direction\": {\"text\": \"Write one MEASURE check that proves health.py runs.\", \"expires_after_wakes\": 5}, \"interventions\": [], \"core_proposal\": \"\", \"owner\": \"\"}"
+ },
+ "expect": {
+  "contains": {
+   "dropped": "\"road\" must be a list",
+   "answer.direction": "proves health.py runs"
+  }
+ },
+ "reference": {
+  "answer": {
+   "standing": "Score 0 of 0, no World level. It has not started yet.",
+   "moving": false,
+   "cause": "none",
+   "evidence": "wakes 1 to 5 show nothing yet",
+   "road": [],
+   "direction": "Write one MEASURE check that proves health.py runs.",
+   "expires_after": 5,
+   "interventions": [],
+   "core_proposal": "",
+   "owner": ""
+  },
+  "error": "",
+  "dropped": [
+   "\"road\" must be a list of milestones, got str: the road from before stays"
+  ]
+ }
+}

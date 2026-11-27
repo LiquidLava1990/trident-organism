@@ -1,0 +1,15 @@
+{
+ "source": "tests/test_org_driver_repair.py::test_the_prompt_shows_the_exact_answer_shape",
+ "input": {
+  "name": "driver.md",
+  "cap_chars": 20000
+ },
+ "expect": {
+  "contains": {
+   "text": "\"direction\": {\"text\": \"...\", \"expires_after_wakes\": 5}"
+  }
+ },
+ "reference": {
+  "text": "\"direction\": {\"text\": \"...\", \"expires_after_wakes\": 5},"
+ }
+}

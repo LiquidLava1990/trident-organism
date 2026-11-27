@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "driver_read": {"module": "policies.driver_read", "function": "read", "interface": 1},
+    "self_tune": {"module": "policies.self_tune", "function": "tune", "interface": 1},
+    "call_budget": {"module": "policies.call_budget", "function": "budget", "interface": 1},
+    "session_watch": {"module": "policies.session_watch", "function": "watch", "interface": 1},
+    "wake_note": {"module": "policies.wake_note", "function": "note", "interface": 1},
+    "loop_choice": {"module": "policies.loop_choice", "function": "choose", "interface": 1}
+  }
+}

@@ -1,0 +1,26 @@
+{
+ "source": "core/wake.py _verdict_note and core/speed.py lane_reminder",
+ "input": {
+  "facts": [
+   "Your last wake ended REVERTED: 2 of 5 checks failed",
+   "Your rejected work is in attempt/files/ (3 files saved, 0 not saved). Read attempt/WHY.md first, fix the cause, then bring back what was good."
+  ],
+  "char_cap": 4000,
+  "signals": {
+   "wakes": 3,
+   "lanes_peak": 1.0,
+   "lanes_allowed": 8,
+   "below_percent": 50,
+   "node_slow": false,
+   "last_verdict": "REVERTED"
+  }
+ },
+ "expect": {
+  "contains": {
+   "text": "lanes at once"
+  }
+ },
+ "reference": {
+  "text": "You used 1 of 8 lanes at once over your last 3 wakes. Work that splits into independent parts should be split across lanes: it is the main way you get faster."
+ }
+}

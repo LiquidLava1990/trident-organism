@@ -1,0 +1,15 @@
+{
+ "source": "P-41: tools/<name>.md are cortex text; any wording, never empty",
+ "input": {
+  "name": "tools/finish.md",
+  "cap_chars": 2000
+ },
+ "expect": {
+  "not_empty": {
+   "text": true
+  }
+ },
+ "reference": {
+  "text": "End the wake: what you did, what you expect, what is next, and a prediction the core scores.\n"
+ }
+}

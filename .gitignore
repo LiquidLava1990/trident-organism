@@ -1,0 +1,12 @@
+body/
+state/
+sandbox/
+logs/
+/cortex/
+.testtmp/
+__pycache__/
+*.pyc
+.cc/
+.claude/
+deploy/host.local
+deploy/private_strings.local

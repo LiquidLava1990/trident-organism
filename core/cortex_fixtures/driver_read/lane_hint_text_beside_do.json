@@ -1,0 +1,81 @@
+{
+ "source": "tests/test_org_driver_repair.py::test_the_live_lane_hint_with_its_text_beside_do_lands",
+ "input": {
+  "max_chars": 20000,
+  "caps": {
+   "text": 4000,
+   "short": 600,
+   "milestones": 7,
+   "budget_wakes": 1000,
+   "expires_wakes": 200,
+   "interventions": 20
+  },
+  "causes": [
+   "circles",
+   "easy checks",
+   "misread",
+   "starved",
+   "bloat",
+   "one idea",
+   "no intake",
+   "no finish",
+   "none"
+  ],
+  "milestone_states": [
+   "open",
+   "met",
+   "missed"
+  ],
+  "interventions": [
+   "loop_share",
+   "loop_state",
+   "force_next",
+   "set_option",
+   "lane_hint",
+   "birth",
+   "archive",
+   "tell_owner"
+  ],
+  "text": "{\"standing\": \"Score 0 of 0, no World level. It has not started yet.\", \"moving\": false, \"diagnosis\": {\"cause\": \"none\", \"evidence\": \"wakes 1 to 5 show nothing yet\"}, \"road\": [{\"target\": \"first passing check\", \"measure\": \"score passing at least 1\", \"budget_wakes\": 10, \"state\": \"open\"}], \"direction\": {\"text\": \"Write one MEASURE check that proves health.py runs.\", \"expires_after_wakes\": 5}, \"interventions\": [{\"do\": \"lane_hint\", \"text\": \"Give each exam task its own lane.\", \"reason\": \"one lane of eight in use\"}], \"core_proposal\": \"\", \"owner\": \"\"}"
+ },
+ "expect": {
+  "equals": {
+   "answer.interventions.0.do": "lane_hint",
+   "answer.interventions.0.args.text": "Give each exam task its own lane.",
+   "answer.interventions.0.problem": "",
+   "dropped": []
+  }
+ },
+ "reference": {
+  "answer": {
+   "standing": "Score 0 of 0, no World level. It has not started yet.",
+   "moving": false,
+   "cause": "none",
+   "evidence": "wakes 1 to 5 show nothing yet",
+   "road": [
+    {
+     "target": "first passing check",
+     "measure": "score passing at least 1",
+     "budget_wakes": 10,
+     "state": "open"
+    }
+   ],
+   "direction": "Write one MEASURE check that proves health.py runs.",
+   "expires_after": 5,
+   "interventions": [
+    {
+     "do": "lane_hint",
+     "args": {
+      "text": "Give each exam task its own lane."
+     },
+     "reason": "one lane of eight in use",
+     "problem": ""
+    }
+   ],
+   "core_proposal": "",
+   "owner": ""
+  },
+  "error": "",
+  "dropped": []
+ }
+}

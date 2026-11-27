@@ -1,0 +1,5 @@
+# Shell scripts run under Git Bash, which needs LF line endings.
+*.sh text eol=lf
+# Left out of the public copy (deploy/publish.sh exports with git archive).
+LEDGER.md export-ignore
+docs/plans export-ignore

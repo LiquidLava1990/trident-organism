@@ -1,0 +1,196 @@
+{
+ "source": "tests/test_org_tuning.py::test_lane_time_and_steps_follow_the_lanes_alone",
+ "input": {
+  "records": [
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   },
+   {
+    "steps": 10,
+    "end_reason": "finish",
+    "wall_s": 100.0,
+    "lanes": 2,
+    "lanes_timed_out": 1,
+    "lanes_step_limit": 1,
+    "lane_steps_max": 80,
+    "lane_seconds_max": 1200.0
+   }
+  ],
+  "recent": [],
+  "node_load": null,
+  "slowed": false,
+  "window": 10,
+  "options": {
+   "max_steps": {
+    "value": 20,
+    "low": 1,
+    "high": 2000,
+    "kind": "int"
+   },
+   "wake_timeout_s": {
+    "value": 200.0,
+    "low": 60,
+    "high": 86400,
+    "kind": "float"
+   },
+   "lane_max_steps": {
+    "value": 80,
+    "low": 1,
+    "high": 1000,
+    "kind": "int"
+   },
+   "lane_timeout_s": {
+    "value": 1200.0,
+    "low": 30,
+    "high": 86400,
+    "kind": "float"
+   },
+   "wake_interval_s": {
+    "value": 60.0,
+    "low": 0,
+    "high": 86400,
+    "kind": "float"
+   },
+   "exam_every": {
+    "value": 5,
+    "low": 1,
+    "high": 100,
+    "kind": "int"
+   }
+  }
+ },
+ "expect": {
+  "contains": {
+   "moves": "lane_timeout_s"
+  },
+  "equals": {
+   "moves.0.option": "lane_max_steps",
+   "moves.1.option": "lane_timeout_s"
+  },
+  "at_least": {
+   "moves.0.value": 81,
+   "moves.1.value": 1201.0
+  }
+ },
+ "reference": {
+  "moves": [
+   {
+    "option": "lane_max_steps",
+    "value": 100,
+    "reason": "50% of lane steps hit the limit"
+   },
+   {
+    "option": "lane_timeout_s",
+    "value": 1500.0,
+    "reason": "50% of lane seconds hit the limit"
+   }
+  ]
+ }
+}

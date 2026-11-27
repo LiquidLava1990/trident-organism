@@ -1,0 +1,54 @@
+{
+ "source": "tests/test_org_driver_repair.py::test_only_an_answer_with_nothing_usable_fails",
+ "input": {
+  "max_chars": 20000,
+  "caps": {
+   "text": 4000,
+   "short": 600,
+   "milestones": 7,
+   "budget_wakes": 1000,
+   "expires_wakes": 200,
+   "interventions": 20
+  },
+  "causes": [
+   "circles",
+   "easy checks",
+   "misread",
+   "starved",
+   "bloat",
+   "one idea",
+   "no intake",
+   "no finish",
+   "none"
+  ],
+  "milestone_states": [
+   "open",
+   "met",
+   "missed"
+  ],
+  "interventions": [
+   "loop_share",
+   "loop_state",
+   "force_next",
+   "set_option",
+   "lane_hint",
+   "birth",
+   "archive",
+   "tell_owner"
+  ],
+  "text": "not json"
+ },
+ "expect": {
+  "equals": {
+   "answer": null
+  },
+  "contains": {
+   "error": "JSON"
+  }
+ },
+ "reference": {
+  "answer": null,
+  "error": "the answer is not one JSON object: Expecting value: line 1 column 1 (char 0)",
+  "dropped": []
+ }
+}

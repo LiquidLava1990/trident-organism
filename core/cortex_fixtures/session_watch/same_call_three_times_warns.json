@@ -1,0 +1,36 @@
+{
+ "source": "tests/test_org_wakefix_session.py: REPEAT_WARN_AT",
+ "input": {
+  "calls": [
+   {
+    "tool": "read_file",
+    "args": "{\"path\": \"notes.md\"}",
+    "result": "sha256:aa"
+   },
+   {
+    "tool": "read_file",
+    "args": "{\"path\": \"notes.md\"}",
+    "result": "sha256:aa"
+   },
+   {
+    "tool": "read_file",
+    "args": "{\"path\": \"notes.md\"}",
+    "result": "sha256:aa"
+   }
+  ],
+  "step": 3,
+  "warned": false,
+  "step_floor": 8,
+  "note_cap": 1000
+ },
+ "expect": {
+  "equals": {
+   "action": "warn"
+  }
+ },
+ "reference": {
+  "action": "warn",
+  "note": "You made this same call 3 times in a row and got the same result each time. The result will not change. Do something different: to see more of a long file, read on with offset; if you are waiting for something, there is nothing to wait for; otherwise act on what you already have, or call finish. If the same calls go on 5 more times, the core ends this session.",
+  "reason": "repeated call: read_file {\"path\": \"notes.md\"} gave the same result 3 times in a row"
+ }
+}

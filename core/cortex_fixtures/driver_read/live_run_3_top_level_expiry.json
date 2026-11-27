@@ -1,0 +1,79 @@
+{
+ "source": "tests/test_org_driver_repair.py::test_the_live_run_3_answer_lands",
+ "input": {
+  "max_chars": 20000,
+  "caps": {
+   "text": 4000,
+   "short": 600,
+   "milestones": 7,
+   "budget_wakes": 1000,
+   "expires_wakes": 200,
+   "interventions": 20
+  },
+  "causes": [
+   "circles",
+   "easy checks",
+   "misread",
+   "starved",
+   "bloat",
+   "one idea",
+   "no intake",
+   "no finish",
+   "none"
+  ],
+  "milestone_states": [
+   "open",
+   "met",
+   "missed"
+  ],
+  "interventions": [
+   "loop_share",
+   "loop_state",
+   "force_next",
+   "set_option",
+   "lane_hint",
+   "birth",
+   "archive",
+   "tell_owner"
+  ],
+  "text": "{\"standing\": \"Score 2 of 3. Exams never ran.\", \"moving\": false, \"diagnosis\": {\"cause\": \"no finish\", \"evidence\": \"wakes 6 to 10 started checks and proved none\"}, \"road\": [{\"target\": \"score 3\", \"measure\": \"checks passing\", \"budget_wakes\": 6, \"state\": \"open\"}], \"direction\": {\"text\": \"Finish the third check before anything else.\"}, \"expires_after_wakes\": 4, \"interventions\": [], \"core_proposal\": \"\", \"owner\": \"\", \"mood\": \"hopeful\"}"
+ },
+ "expect": {
+  "equals": {
+   "answer.direction": "Finish the third check before anything else.",
+   "answer.expires_after": 4,
+   "answer.cause": "no finish"
+  },
+  "contains": {
+   "dropped": "mood"
+  },
+  "length": {
+   "answer.road": 1
+  }
+ },
+ "reference": {
+  "answer": {
+   "standing": "Score 2 of 3. Exams never ran.",
+   "moving": false,
+   "cause": "no finish",
+   "evidence": "wakes 6 to 10 started checks and proved none",
+   "road": [
+    {
+     "target": "score 3",
+     "measure": "checks passing",
+     "budget_wakes": 6,
+     "state": "open"
+    }
+   ],
+   "direction": "Finish the third check before anything else.",
+   "expires_after": 4,
+   "interventions": [],
+   "core_proposal": "",
+   "owner": ""
+  },
+  "error": "",
+  "dropped": [
+   "unknown key(s) in the answer were dropped: mood"
+  ]
+ }
+}

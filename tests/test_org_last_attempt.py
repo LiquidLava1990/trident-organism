@@ -66,7 +66,7 @@ class _Base(unittest.TestCase):
         self.attempt = self.body / "tmp" / "last_attempt"
         self.files = self.attempt / "files"
         record = wake_once(self.org, 1)
-        self.assertEqual((record.verdict, record.label), ("KEPT", "BETTER"), record.reason)
+        self.assertEqual((record.verdict, record.label), ("KEPT", "NEUTRAL"), record.reason)
 
     def revert_wake(self, number: int, tool_name: str = "self/tool.py") -> None:
         self.org.client = regressing_wake(tool_name)

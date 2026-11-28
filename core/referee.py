@@ -17,6 +17,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -27,10 +28,10 @@ from pathlib import Path
 from typing import BinaryIO
 
 from core.confine import is_inside_body
-from core.errors import SandboxError
+from core.errors import SandboxError, ToolRefused
 from core.settings import BudgetSettings, Paths, RefereeSettings
 from core.snapshot import PROTECTED_FILES, PROTECTED_FOLDERS, Baseline, protected_digests, read_baseline, removed_summary
-from core.tools import RunOutcome, SandboxPort
+from core.tools import RunOutcome, SandboxPort, write_inside
 from core.vitals import AREAS, VOIDED, budget_limits, measure_parts, read_state, write_state
 
 log = logging.getLogger("organism.referee")
@@ -42,6 +43,9 @@ TIME_FACTOR = 3.0  # a check gets this many times its slowest recent kept run, n
 CHECK_SHARE_OF_WAKE = 0.25  # one check (or health) is never given more than this share of the wake's time
 NOT_RUN_TEXT = "not run, the referee's time for this wake was used up"  # a check a scoring pass had no time left for
 ENTRY_MARK = "\n## Wake "
+JOURNAL_HEAD = "# Journal\n"
+JOURNAL_ARCHIVE = "memory/store/archive/journal"  # in the body: where trimmed journal entries go, never snapshotted or reverted
+_ENTRY_WAKE = re.compile(r"^## Wake (\d+) ", re.MULTILINE)
 AREA_NAMES = {"body": "the snapshotted body", "self": "self/", "memory": "memory/", "downloads": "downloads/"}
 OUTPUT_TAIL_CHARS = 600  # the end of one failing check's output kept for the next wake
 FAILURES_SHOWN = 5  # failing checks whose output the next wake is shown; the rest are counted
@@ -209,9 +213,11 @@ def regressions(before: Score, after: Score) -> list[str]:
     return sorted(name for name, ok in before.results.items() if ok and not after.results.get(name, False))
 
 
-def judge(before: Score, after: Score, problems: list[str], health: HealthResult, changed: bool) -> Verdict:
-    """Pure verdict rule. Order: idle, problems (tampering, links, budgets), health, regression, then better or neutral.
-    A health or regression verdict carries what the failing scripts printed in its detail."""
+def judge(before: Score, after: Score, problems: list[str], health: HealthResult, changed: bool, *,
+          world_gain: float | None = None) -> Verdict:
+    """Pure verdict rule. Order: idle, problems (tampering, links, budgets), health, regression, then better or neutral
+    (kept_label). A health or regression verdict carries what the failing scripts printed in its detail. world_gain is
+    the World's learning progress graded in this wake under steer.reward "world", None under "checks"."""
     if not changed:
         return Verdict("IDLE", "", "the wake changed nothing in the body")
     if problems:
@@ -223,10 +229,20 @@ def judge(before: Score, after: Score, problems: list[str], health: HealthResult
     if regressed:
         named = ", ".join(failing_name(name, after) for name in regressed)
         return Verdict("REVERTED", "", f"regression: checks that passed now fail: {named}", failure_detail(regressed, after.outputs))
+    reason = f"score {before.text()} -> {after.text()}"
+    if world_gain is not None:
+        reason += f", World gain {world_gain:g}"
+    return Verdict("KEPT", kept_label(before, after, world_gain), reason)
+
+
+def kept_label(before: Score, after: Score, world_gain: float | None) -> str:
+    """A kept wake's label. Under steer.reward "world" (world_gain given) BETTER only when the World measured a gain:
+    checks are a floor, never a reward. Under "checks" (None) the old rule: more checks pass, or new ones pass."""
+    if world_gain is not None:
+        return "BETTER" if world_gain > 0 else "NEUTRAL"
     old_passing = sum(after.results.get(name, False) for name in before.results)
     new_passing = [name for name, ok in after.results.items() if ok and name not in before.results]
-    label = "BETTER" if old_passing > before.passing or new_passing else "NEUTRAL"
-    return Verdict("KEPT", label, f"score {before.text()} -> {after.text()}")
+    return "BETTER" if old_passing > before.passing or new_passing else "NEUTRAL"
 
 
 def _revertable_bytes(area: str, sizes: dict[str, int]) -> int:
@@ -475,6 +491,7 @@ class WakeRecord:
     tool_s: float = 0.0  # time the wake's tool calls ran, main session and lanes
     ended: str = ""  # how the main session ended in plain words, when it did not end with finish (SessionOutcome.ending)
     cortex_faults: int = 0  # cortex answers the kernel did not use in this wake (core.cortex_host; each in state/selfapply/faults.jsonl)
+    world_gain: float = 0.0  # the World's learning progress graded in this wake (core.loops.world_gain): what pays under steer.reward "world"
 
     def markdown(self) -> str:
         verdict = f"{self.verdict} ({self.label})" if self.label else self.verdict
@@ -759,10 +776,26 @@ class Journal:
         self._markdown.write_text(self._trimmed(f"{before}> core note, {time.strftime('%Y-%m-%d %H:%M:%S')}: {text}\n"), encoding="utf-8")
 
     def _trimmed(self, text: str) -> str:
+        """Past max_bytes the older part is archived (_archived) and the newest half stays."""
         if len(text.encode("utf-8")) <= self._max_bytes:
             return text
         cut = text.find(ENTRY_MARK, len(text) - self._max_bytes // 2)
-        return "# Journal\n\n(older entries trimmed by the core)\n" + text[cut if cut >= 0 else len(text) // 2:]
+        cut = cut if cut >= 0 else len(text) // 2
+        return f"{JOURNAL_HEAD}\n({self._archived(text[:cut])})\n" + text[cut:]
+
+    def _archived(self, part: str) -> str:
+        """Append part to JOURNAL_ARCHIVE/<first>-<last>.md, never through a link; the journal's line saying where."""
+        wakes = _ENTRY_WAKE.findall(part)
+        name = f"{wakes[0]}-{wakes[-1]}.md" if wakes else f"notes-{time.strftime('%Y%m%d-%H%M%S')}.md"
+        relative = f"{JOURNAL_ARCHIVE}/{name}"
+        body = part.removeprefix(JOURNAL_HEAD).lstrip("\n")
+        heading = f"# Journal archive: wakes {wakes[0]} to {wakes[-1]}\n\n" if wakes else "# Journal archive: core notes\n\n"
+        try:
+            write_inside(self._body, None, self._body / relative, (heading + body).encode("utf-8"), append=True)
+        except (OSError, ToolRefused) as error:
+            log.error("the trimmed part of the journal could not be archived in %s (%s); it is dropped", relative, error)
+            return f"older entries trimmed by the core; they could not be archived: {error}"
+        return f"older entries moved by the core to {relative}; earlier archives sit beside it"
 
     def is_empty(self) -> bool:
         return not self.last_entries(1)

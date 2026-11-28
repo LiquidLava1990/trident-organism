@@ -54,6 +54,12 @@ class AlarmTests(unittest.TestCase):
         evaluate(self.paths, self.settings, self.wake)
         self.assertNotIn(FLAT, self.names())
 
+    def test_a_world_gain_without_a_level_rise_is_not_flat(self) -> None:
+        self.wakes(*["KEPT"] * 9)
+        self.wake += 1
+        write_history(self.paths, [{"wake": self.wake, "verdict": "KEPT", "label": "NEUTRAL", "world_gain": 0.5, "score_after": "1/2"}])
+        self.assertNotIn(FLAT, evaluate(self.paths, self.settings, self.wake))
+
     def test_a_world_level_rise_is_not_flat(self) -> None:
         self.wakes(*["KEPT"] * 10)
         vitals = JsonlLog(self.paths.vitals_log, 1_000_000)

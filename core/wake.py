@@ -22,16 +22,16 @@ from core.confine import is_inside_body
 from core.cortex_host import KERNEL_LINE, PolicyHost, StartWorker, close_host, cortex_text, open_policy_host
 from core.drives import DriveBook
 from core.errors import SandboxError, SeedError
-from core.exams import ExamBook
+from core.exams import WORLD_LOG, ExamBook
 from core.finish_gate import FinishGate
 from core.lanes import (
-    CHARS_PER_TOKEN, MAIN_SESSION, mind_absent, FlightRecorder, LaneFamily, LanePool, LaneRunner, LaneSlot, Session, SessionLimits, SessionOutcome,
-    SessionProgress, session_messages,
+    CHARS_PER_TOKEN, MAIN_SESSION, TRAJECTORY_FOLDER, mind_absent, FlightRecorder, LaneFamily, LanePool, LaneRunner, LaneSlot, Session,
+    SessionLimits, SessionOutcome, SessionProgress, TrajectoryRecorder, session_messages,
 )
 from core.llm import ModelClient
-from core.loops import EXAM, PLAY, PRUNE, LoopBook, LoopChoice
+from core.loops import EXAM, PLAY, PRUNE, LoopBook, LoopChoice, world_gain
 from core.node_watch import NODE_UP, NodeWatch
-from core.outcome import PREDICTION_HELP, Observed, WakeOutcome, is_hit, score_text
+from core.outcome import PREDICTION_HELP, FamilyGain, Observed, WakeOutcome, is_hit, score_text
 from core.policy_facts import policy_note
 from core.pores import Pores
 from core.rsi_gauge import GAUGE_SECTION, gauge_note
@@ -39,7 +39,7 @@ from core.selfapply_view import wake_notices
 from core.referee import (
     HEALTH_SCRIPT, HealthResult, Journal, JsonlLog, Referee, Score, Verdict, WakeRecord, failure_detail, judge, tail_lines,
 )
-from core.settings import BODY_FOLDERS, MEMBRANE_REACH, Paths, Settings, read_permissions
+from core.settings import BODY_FOLDERS, MEMBRANE_REACH, REWARD_CHECKS, Paths, Settings, read_permissions
 from core.snapshot import ATTEMPT_FILES, ATTEMPT_FOLDER, ATTEMPT_PATH, BodyRepo, BodyRestoreError, SavedAttempt, raw_path
 from core.speed import Pace, lane_signals, speed_log
 from core.tools import (
@@ -53,6 +53,10 @@ from core.vitals import (
     unread_inbox, unread_seeds, write_state,
 )
 
+TRAJECTORY_WORLD_ROWS = 10  # the newest state/world.jsonl rows looked through for the results of the wake being saved
+REWARD_NOTE = ("Your last wake was kept as NEUTRAL: no exam paid in it. Checks guard you and cannot be broken; exams pay "
+               "you; writing a new check earns nothing. Gain comes from the World: a level risen, more hidden cases "
+               "passed, a new family passed at first meeting.")
 NOTE_CHARS = 4000  # the most characters of the wake note's own words beside the kernel's facts (wake_note)
 CORTEX_NOTE_LABEL = "Cortex note:"  # the line the cortex's own words (wake_note) are shown under, after the kernel's facts
 log = logging.getLogger("organism.wake")
@@ -172,6 +176,7 @@ class Organism:
     node_watch: NodeWatch | None = field(default=None, repr=False)  # the disruption detector of the current wake (core.node_watch)
     node_starts: set[float] = field(default_factory=set, repr=False)  # the node's process start times seen, across wakes
     tool_texts_cache: tuple[PolicyHost | None, dict[str, str]] | None = field(default=None, repr=False)  # per wake host
+    trajectories_cache: TrajectoryRecorder | None = field(default=None, repr=False)
 
     def pace(self) -> Pace:
         """The node's measured pace (core.speed.Pace) that session times and self-tuning follow; built unmeasured
@@ -212,6 +217,11 @@ class Organism:
         if self.dynamics_cache is None:
             self.dynamics_cache = Dynamics.build(self.paths, lambda: self.settings)
         return self.dynamics_cache
+
+    def trajectories(self) -> TrajectoryRecorder:
+        if self.trajectories_cache is None:
+            self.trajectories_cache = TrajectoryRecorder(self.paths.state / TRAJECTORY_FOLDER)
+        return self.trajectories_cache
 
     def exams(self) -> ExamBook:
         """The World's curriculum and gauges (core.exams), built on first use."""
@@ -288,7 +298,7 @@ def compute_vitals(org: Organism, health: HealthResult, healed: bool) -> Vitals:
         unread_seeds=unread_seeds(org.paths.body, org.paths.seeds_read),
         unread_owner=len(unread_inbox(org.paths.body, org.paths.inbox_seen)),
         journal_empty=org.journal.is_empty(), healed=healed,
-        history=summarize_history(records, org.settings.urges.pain_window),
+        history=summarize_history(records, org.settings.urges.pain_window, org.settings.steer.reward),
         ram=Ram(core_working_set_mb(), peak, ram.core_limit_mb, ram.job_limit_mb),
         world_level=org.exams().level_total(), world_pass_rate=org.exams().pass_rate(), size_walk_cut=org.sizes.walk_cut(),
     )
@@ -517,7 +527,8 @@ class WakeLanes:
         toolbox = Toolbox(org.tool_context(self.start.mind, self.start.pores), "lane", lanes=self.runner(), on_call=self.tool_called,
                           gate=self.gate, seconds_left=lambda: min(progress.seconds_left(), self.wake_seconds_left()))
         lane = CountedLane(org.client, toolbox, messages, limits, energy=self.start.energy, slot=slot, cancel=self.gate.cancel,
-                           progress=progress, recorder=org.flight.session(slot.lane_id), watch=org.node_watch, host=self.start.host)
+                           progress=progress, recorder=org.flight.session(slot.lane_id), watch=org.node_watch, host=self.start.host,
+                           transcript=org.trajectories().session(slot.lane_id))
         lane.tally = self.tally
         return lane
 
@@ -558,6 +569,7 @@ def _run_main(org: Organism, start: WakeStart, context: str) -> WakeWork:
         outcome = Session(
             org.client, toolbox, session_messages(org.genome(), context), limits, energy=start.energy, slot=slot, cancel=gate.cancel,
             progress=progress, recorder=org.flight.session(MAIN_SESSION), watch=org.node_watch, host=start.host,
+            transcript=org.trajectories().session(MAIN_SESSION),
         ).run()
     finally:
         org.pool.release(slot)
@@ -623,7 +635,8 @@ def _judging_problems(org: Organism, judged_tree: str) -> list[str]:
     return problems
 
 
-def _judge_changes(org: Organism, before: Score) -> Judgement:
+def _judge_changes(org: Organism, before: Score, world_gained: float | None) -> Judgement:
+    """Judge what the wake changed; world_gained is the World's gain under "world", None under "checks"."""
     org.quiet()
     changed = org.repo.changed_paths()
     if not changed:
@@ -637,7 +650,7 @@ def _judge_changes(org: Organism, before: Score) -> Judgement:
     if not problems:
         problems = _judging_problems(org, judged_tree)
     kinds = sorted({path.split("/", 1)[0] for path in changed})
-    return Judgement(judge(before, after, problems, health, True), after, kinds, judged_tree, change_kinds(changed))
+    return Judgement(judge(before, after, problems, health, True, world_gain=world_gained), after, kinds, judged_tree, change_kinds(changed))
 
 
 def _late_changes(org: Organism, expected_tree: str, current_tree: str) -> list[str]:
@@ -875,11 +888,12 @@ class WakeStart:
         )
 
 
-def failed_wake(org: Organism, start: WakeStart, error: BaseException, graded: str = "") -> WakeRecord:
+def failed_wake(org: Organism, start: WakeStart, error: BaseException, graded: str = "",
+                world: tuple[FamilyGain, ...] = ()) -> WakeRecord:
     """A wake that raised: undo its partial changes and record FAILED so the next wake knows. graded is what
-    grading its exam found; exam results never change a verdict."""
+    grading its exam found and world what it moved; exam results never change a verdict."""
     record = start.record(graded)
-    record.end_reason = "error"
+    record.end_reason, record.world_gain = "error", world_gain(world)
     reason = f"the wake stopped on an error and its changes were undone: {type(error).__name__}: {error}"
     return settle(org, record, Verdict("FAILED", "", reason[:1500]), start.before)
 
@@ -1105,6 +1119,13 @@ def _verdict_note(org: Organism, last: dict[str, object], verdict: str, received
     return note + (_attempt_note(org, last.get("wake"), received) if verdict == "REVERTED" else "")
 
 
+def _reward_note(org: Organism, last: dict[str, object]) -> str:
+    """Under steer.reward "world", after a wake kept as NEUTRAL: plainly, checks guard and only exams pay (P-49)."""
+    if org.settings.steer.reward == REWARD_CHECKS or last.get("verdict") != "KEPT" or last.get("label") != "NEUTRAL":
+        return ""
+    return REWARD_NOTE
+
+
 def _voided_note(last: dict[str, object]) -> str:
     """The note after a voided wake: why it was voided and that nothing of it was kept."""
     return (f"Your last wake (wake {last.get('wake')}) was voided because {last.get('end_reason') or 'the model node was disrupted'}. "
@@ -1127,7 +1148,7 @@ def _note(org: Organism, prepared: Prepared, vitals: Vitals, host: PolicyHost) -
     if prepared.healed or not last or last[0].get("verdict") == VOIDED:
         return "\n\n".join(part for part in (_plain_note(prepared, last), *kernel) if part)
     facts = [_ending_note(last[0]), _verdict_note(org, last[0], vitals.history.last_verdict, prepared.received_attempt),
-             _core_notices(org, last[0].get("wake")), *kernel]
+             _reward_note(org, last[0]), _core_notices(org, last[0].get("wake")), *kernel]
     lanes = lane_signals(speed_log(org.paths, org.settings.storage.jsonl_max_bytes), org.settings.lanes.lane_reminder_below_percent,
                          pace=org.pace(), node_load=org.node_load)
     return wake_note_text(host, facts, lanes | {"last_verdict": vitals.history.last_verdict})
@@ -1209,8 +1230,10 @@ def _pass_shares(org: Organism, vitals: Vitals) -> tuple[float, ...]:
     return (vitals.score_passing / vitals.score_total,) if vitals.score_total else ()
 
 
-def build_outcome(org: Organism, start: WakeStart, record: WakeRecord, *, score_after: int, kinds: tuple[str, ...], lanes_peak: int) -> WakeOutcome:
-    """The WakeOutcome of a settled wake: the World level before it (its vitals) and after its exam was graded."""
+def build_outcome(org: Organism, start: WakeStart, record: WakeRecord, *, score_after: int, kinds: tuple[str, ...], lanes_peak: int,
+                  world: tuple[FamilyGain, ...]) -> WakeOutcome:
+    """The WakeOutcome of a settled wake: the World level before it (its vitals) and after its exam was graded, and
+    world, what the exams graded in it moved (_take_world)."""
     seconds = round(time.monotonic() - start.started, 1)
     level_before, level_after = start.vitals.world_level, org.exams().level_total()
     observed = Observed(start.before.passing, score_after, level_before, level_after, seconds)
@@ -1222,7 +1245,7 @@ def build_outcome(org: Organism, start: WakeStart, record: WakeRecord, *, score_
         model_calls=record.model_calls, tokens_out=record.tokens_out, lane_seconds=record.lane_seconds,
         seconds=seconds, lanes_peak=lanes_peak, lanes_allowed=org.settings.lanes.max_lanes,
         intake=tuple(sorted(_intake_marks(org) - start.intake_marks)), prediction=record.prediction,
-        prediction_hit=None if scored is None else is_hit(scored[1]), kinds=kinds,
+        prediction_hit=None if scored is None else is_hit(scored[1]), kinds=kinds, reward=org.settings.steer.reward, world=world,
     )
 
 
@@ -1230,6 +1253,7 @@ def _after_wake(org: Organism, start: WakeStart, outcome: WakeOutcome) -> None:
     """Teach the loops, move the drives, judge tunes, self-tune, then commit the core's notes. The wake itself
     is settled already, so a failure here is logged and never undoes it."""
     org.finished = outcome
+    _save_trajectory(org, outcome)
     dynamics = org.dynamics()
     try:
         dynamics.loops.record(outcome)
@@ -1241,6 +1265,24 @@ def _after_wake(org: Organism, start: WakeStart, outcome: WakeOutcome) -> None:
         _commit_core_notes(org, f"wake {outcome.wake_number}: the core's notes (questions, lessons)")
     except Exception:  # the settled wake stands whatever happens here
         log.exception("wake %d: loops, drives or tuning failed after the wake was settled", outcome.wake_number)
+
+
+def _save_trajectory(org: Organism, outcome: WakeOutcome) -> None:
+    """Save the wake's exchange and judgement (TrajectoryRecorder); a failure is logged, never stops the wake."""
+    try:
+        org.trajectories().save(_trajectory_summary(org, outcome), org.settings.storage.trajectories_bytes)
+    except Exception:  # the settled wake goes on whatever saving does
+        log.exception("wake %d: its trajectory could not be saved in state/%s; the wake goes on. Check the disk and "
+                      "that folder", outcome.wake_number, TRAJECTORY_FOLDER)
+
+
+def _trajectory_summary(org: Organism, outcome: WakeOutcome) -> dict[str, object]:
+    """The wake's journal row, its outcome (World levels) and its graded World results."""
+    number = outcome.wake_number
+    record = next((row for row in org.journal.history.tail(1) if row.get("wake") == number), {})
+    world_log = JsonlLog(org.paths.state / WORLD_LOG, org.settings.storage.jsonl_max_bytes)
+    world = [row for row in world_log.tail(TRAJECTORY_WORLD_ROWS) if row.get("wake") == number]
+    return {"record": record, "outcome": asdict(outcome), "world": world}
 
 
 def self_tune(org: Organism, history: list[dict[str, object]], host: PolicyHost) -> list[str]:
@@ -1290,6 +1332,20 @@ def _grade_exam(org: Organism, answered: bool) -> str:
         org.quiet()
 
 
+def _take_world(org: Organism) -> tuple[FamilyGain, ...]:
+    """What the exams graded since the last wake moved (ExamBook.take_gains); unreadable pays nothing."""
+    try:
+        return org.exams().take_gains()
+    except Exception:  # the World's record must never stop a wake
+        log.exception("the exam results to pay could not be read: this wake is paid nothing for them. Check state/world.json")
+        return ()
+
+
+def _reward_gain(org: Organism, world: tuple[FamilyGain, ...]) -> float | None:
+    """What the referee labels a kept wake by: the World's gain under steer.reward "world", None under "checks"."""
+    return None if org.settings.steer.reward == REWARD_CHECKS else world_gain(world)
+
+
 def _open_exam(org: Organism, plan: WakePlan, number: int) -> str:
     """An exam held open from a wake whose mind never answered is shown again; else an exam wake opens fresh tasks
     in world/. The text for the wake's context, or "" for any other wake."""
@@ -1329,6 +1385,7 @@ def _begin(org: Organism, number: int, host: PolicyHost) -> tuple[WakeStart, str
     org.pool.take_peak()
     prepared = _prepare_counted(org, number)
     org.flight.begin_wake(number)
+    org.trajectories().begin_wake(number)
     left_open = _grade_left_open(org)
     drives = org.dynamics().drives
     if drives.seed_questions() | drives.sync_questions():
@@ -1372,20 +1429,25 @@ def _wake_body(org: Organism, start: WakeStart, note: str, inbox: list[Path]) ->
         if _disruption(org):
             return void_wake(org, start, _disruption(org))
         log.exception("wake %d failed", number)
-        settled = failed_wake(org, start, error, _grade_exam(org, _answered(start, None)))
+        graded = _grade_exam(org, _answered(start, None))
+        world = _take_world(org)
+        settled = failed_wake(org, start, error, graded, world)
         _after_wake(org, start, build_outcome(
-            org, start, settled, score_after=start.before.passing, kinds=(), lanes_peak=max(1, org.pool.take_peak()),
+            org, start, settled, score_after=start.before.passing, kinds=(), lanes_peak=max(1, org.pool.take_peak()), world=world,
         ))
         return settled
     if _disruption(org):
         return void_wake(org, start, _disruption(org))
     graded = _grade_exam(org, _answered(start, work.outcome))
-    judgement = _judge_changes(org, start.before)
-    settled = settle(org, _finished_record(start, work, judgement.kinds, graded), judgement.verdict, judgement.after, judgement.judged_tree)
+    world = _take_world(org)
+    judgement = _judge_changes(org, start.before, _reward_gain(org, world))
+    record = _finished_record(start, work, judgement.kinds, graded)
+    record.world_gain = world_gain(world)
+    settled = settle(org, record, judgement.verdict, judgement.after, judgement.judged_tree)
     mark_inbox_read(org.paths.inbox_seen, inbox)
     after = judgement.after.passing if settled.verdict not in ("REVERTED", "FAILED") else start.before.passing
     _after_wake(org, start, build_outcome(
-        org, start, settled, score_after=after, kinds=judgement.change_kinds, lanes_peak=work.lanes_peak,
+        org, start, settled, score_after=after, kinds=judgement.change_kinds, lanes_peak=work.lanes_peak, world=world,
     ))
     return settled
 

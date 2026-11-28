@@ -122,9 +122,10 @@ def _number(value: object) -> float | None:
 
 
 def flat_measure(history: list[dict[str, object]], vitals: list[dict[str, object]], flat_wakes: int) -> str | None:
-    """No BETTER wake and no World level rise over the last flat_wakes wakes."""
+    """No BETTER wake, no World gain and no World level rise over the last flat_wakes wakes."""
     window = history[-flat_wakes:]
-    if len(window) < flat_wakes or any(row.get("label") == "BETTER" or row.get("verdict") == "BETTER" for row in window):
+    if len(window) < flat_wakes or any(row.get("label") == "BETTER" or row.get("verdict") == "BETTER"
+                                       or (_number(row.get("world_gain")) or 0.0) > 0 for row in window):
         return None
     levels = [level for level in (_number(row.get("world_level")) for row in vitals[-flat_wakes:]) if level is not None]
     if levels and max(levels) > levels[0]:

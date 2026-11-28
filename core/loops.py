@@ -7,7 +7,9 @@ ledger in state/loop_yield.jsonl. Selection is Thompson sampling on a decayed
 Beta posterior of gain per energy, multiplied by the level of the drive the loop
 feeds (6d), with a floor per live loop, a wider spread while stagnant, dormancy
 after gainless runs and rare trials of dormant loops. gain() is the one gain
-source: section 10 replaces it with fitness.
+source: section 10 replaces it with fitness. Under steer.reward "world" (P-49)
+it is the World's learning progress only, and a World gain at an exam is
+credited per family to the wakes that ran since that family's last exam.
 """
 
 from __future__ import annotations
@@ -20,16 +22,17 @@ import random
 import re
 import statistics
 import threading
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from core.confine import is_inside_body
 from core.cortex_host import PolicyHost
 from core.errors import SeedError
-from core.outcome import DRIVE_NAMES, WakeOutcome
+from core.outcome import DRIVE_NAMES, FamilyGain, WakeOutcome
 from core.referee import JsonlLog
-from core.settings import Paths, Settings
+from core.settings import REWARD_CHECKS, Paths, Settings
 from core.tools import read_body_text
 from core.vitals import read_state, write_state
 
@@ -41,6 +44,8 @@ NEVER_DORMANT = (PLAY, EXAM)
 FORCE_KINDS = ("EXPLORE", "EXAM", "PRUNE", "PLAY")
 RESERVED_NAMES = frozenset({"birth", "heal-repair", "heal_repair", "owner", PRUNE})
 WORLD_WEIGHT = 3.0  # gain per World level risen: it counts most
+FIRST_MEETING_GAIN = 1.0  # a reserved family passed at its first meeting: new ground, a third of a level
+RAN_KEPT = 200  # loop wakes remembered for the per-family World credit
 IDLE_PENALTY = 0.25  # a wake that changed nothing spent energy for nothing
 YIELD_LEDGER = "loop_yield.jsonl"  # in state/: one row per learned wake with its gain (LoopBook.record), and the notices
 DIGEST_SHARE = 0.5  # share of a later gain credited to the loop whose intake fed it
@@ -91,17 +96,20 @@ class LoopChoice:
 
 BUILTIN_LOOPS: tuple[LoopDef, ...] = (
     LoopDef("improve", "make yourself better at the objective, by one change",
-            "You are healthy: make yourself better at the objective by one change, and prove it with a check.",
+            "You are healthy: make yourself better at the objective by one change. A check guards it and earns nothing: "
+            "only exams pay, so aim at what the World tests you on.",
             ("mastery", "purpose")),
     LoopDef("explore", "try a kind of change not tried recently",
             "Try a different kind of change from the recent ones: a new idea, a new part of yourself, a new kind of tool.",
             ("curiosity", "boredom")),
     LoopDef(EXAM, "be tested by the World",
-            "The World is testing you: fresh tasks are in world/. Write a solution.py beside each TASK.md.",
+            "The World is testing you: fresh tasks are in world/. Write a solution.py beside each TASK.md. This is what "
+            "pays you: a level risen, more hidden cases passed.",
             ("mastery",), trigger="kept_since_exam >= exam_every", needs_world=True),
     LoopDef("study", "take in something from outside and learn from it",
             "Take in something you have not read yet: an unread seed, a page, a repository. Write what you can use "
-            "into memory/lessons.md, one line each, and use it in a later wake: unused intake comes back as hunger.",
+            "into memory/lessons.md, one line each, and use it in a later wake: unused intake comes back as hunger. "
+            "Study that makes the next exam better is paid when that exam is graded.",
             ("hunger",)),
     LoopDef(PLAY, "make anything, with no goal",
             "Play: make anything you like, with no goal. A neutral result costs nothing here, and what you make is "
@@ -111,20 +119,40 @@ _BUILTIN = {loop.name: loop for loop in BUILTIN_LOOPS}
 FORCED_PRUNE = "You were told to prune: merge, forget or delete what is never used. One small, safe simplification."
 
 
+def family_gain(result: FamilyGain) -> float:
+    """One family's World learning progress at one exam: levels risen weigh most, then the change in hidden cases
+    passed share at its level, then a first-meeting pass on a reserved family."""
+    return WORLD_WEIGHT * result.levels_risen + result.share_change + (FIRST_MEETING_GAIN if result.first_pass else 0.0)
+
+
+def world_gain(results: Sequence[FamilyGain]) -> float:
+    """The World's learning progress graded in one wake: what BETTER means under steer.reward "world"."""
+    return round(sum(family_gain(result) for result in results), 3)
+
+
 def gain(outcome: WakeOutcome) -> float:
-    """The one gain source: World level rise counts most, BETTER counts, NEUTRAL zero, IDLE a little below
-    zero (play excepted), REVERTED and FAILED negative."""
+    """The one gain source: -1 for REVERTED and FAILED, else world_gain ("world") or the old rule ("checks"),
+    less IDLE_PENALTY for an IDLE wake that is not play."""
     if outcome.verdict in ("REVERTED", "FAILED"):
         return -1.0
+    value = _checks_gain(outcome) if outcome.reward == REWARD_CHECKS else world_gain(outcome.world)
+    if outcome.verdict == "IDLE" and outcome.loop != PLAY:
+        value -= IDLE_PENALTY
+    return value
+
+
+def _paid_later(outcome: WakeOutcome, value: float) -> bool:
+    """Under "world" a kept wake of a loop other than the exam is paid later, at an exam: its zero now is no verdict."""
+    return outcome.reward != REWARD_CHECKS and outcome.loop != EXAM and value == 0.0
+
+
+def _checks_gain(outcome: WakeOutcome) -> float:
+    """The old rule, kept one release under steer.reward "checks": World level rise, plus 1 for BETTER."""
     value = 0.0
     before, after = outcome.world_level_before, outcome.world_level_after
     if before is not None and after is not None and after > before:
         value += WORLD_WEIGHT * (after - before)
-    if outcome.verdict == "BETTER":
-        value += 1.0
-    elif outcome.verdict == "IDLE" and outcome.loop != PLAY:
-        value -= IDLE_PENALTY
-    return value
+    return value + (1.0 if outcome.verdict == "BETTER" else 0.0)
 
 
 # ---------------------------------------------------------------- triggers and definitions
@@ -270,8 +298,9 @@ class LoopBook:
         data = read_state(self._file)
         data.setdefault("choices", 0)
         data.setdefault("loops", {})
-        for key in ("recent", "energies", "since_exam", "intakes", "notices"):
+        for key in ("recent", "energies", "since_exam", "ran", "intakes", "notices"):
             data.setdefault(key, [])
+        data.setdefault("examined", {})
         data.setdefault("forced", None)
         data.setdefault("lanes", {})
         return data
@@ -352,6 +381,10 @@ class LoopBook:
                 names.append(name)
         return names
 
+    def _free_names(self, data: dict[str, object], state: str) -> list[str]:
+        """Candidates for the free pick: never the exam, which runs on its trigger, a force or the floor."""
+        return [name for name in self._candidates(data, state) if name != EXAM]
+
     def _forced(self, data: dict[str, object]) -> LoopChoice | None:
         forced = data["forced"]
         if not isinstance(forced, dict):
@@ -398,7 +431,7 @@ class LoopBook:
 
     def _free(self, data: dict[str, object], drives: Mapping[str, float], stagnant: bool, host: PolicyHost | None) -> LoopChoice:
         """The free pick among the loops that may run now (live ones, else dormant ones; none: a play wake)."""
-        names = self._candidates(data, LIVE) or self._candidates(data, DORMANT)
+        names = self._free_names(data, LIVE) or self._free_names(data, DORMANT)
         if not names:
             return self._choice(data, PLAY, "no loop may run now: a play wake")
         records = self._records(data)
@@ -435,15 +468,15 @@ class LoopBook:
         """Learn from one finished wake: yield, dormancy, World and digestion credit, the ledger line."""
         with self._lock:
             data = self._load()
-            value = gain(outcome)
-            self._credit_world(data, outcome)
+            value = gain(outcome) + self._credit_world(data, outcome)
             self._credit_digestion(data, outcome, value)
             self._count_lanes(data, outcome, value)
             record = self._records(data).get(outcome.loop)
             if record is not None and record["state"] != RETIRED:
                 relative = self._relative_energy(data, outcome)
                 self._update_yield(record, value, relative)
-                self._update_state(data, outcome.loop, record, value)
+                if not _paid_later(outcome, value):
+                    self._update_state(data, outcome.loop, record, value)
             self._save(data)
             self._ledger({
                 "wake": outcome.wake_number, "loop": outcome.loop or outcome.urge, "verdict": outcome.verdict,
@@ -469,10 +502,7 @@ class LoopBook:
     def _update_state(self, data: dict[str, object], name: str, record: dict[str, object], value: float) -> None:
         loops = self._settings().loops
         if value > 0:
-            record["gainless"] = 0
-            if record["state"] == DORMANT and self._live_count(data) < loops.max_live:
-                record["state"] = LIVE
-                self._notice(data, f"your loop {name} produced a gain on its trial and is live again.")
+            self._wake_up(data, name, record, "produced a gain on its trial")
             return
         if name in NEVER_DORMANT:
             return  # play carries no penalty; the exam is the World's measure, not a mutation
@@ -483,6 +513,12 @@ class LoopBook:
             self._notice(data, f"your loop {name} went dormant: no gain in its last {loops.dormant_after} runs. "
                                f"It still gets one wake in {loops.dormant_every}. {rework}")
 
+    def _wake_up(self, data: dict[str, object], name: str, record: dict[str, object], why: str) -> None:
+        record["gainless"] = 0
+        if record["state"] == DORMANT and self._live_count(data) < self._settings().loops.max_live:
+            record["state"] = LIVE
+            self._notice(data, f"your loop {name} {why} and is live again.")
+
     def _notice(self, data: dict[str, object], text: str) -> None:
         data["notices"] = [*data["notices"], text][-20:]  # type: ignore[misc]
         self._ledger({"event": "notice", "text": text})
@@ -492,19 +528,60 @@ class LoopBook:
             record = self._records(data).get(name)
             if record is not None and record["state"] != RETIRED:
                 record["alpha"] = float(record["alpha"]) + amount  # type: ignore[arg-type]
-                record["gainless"] = 0
+                self._wake_up(data, name, record, "was paid by a World gain")
         self._ledger({"event": "credit", "loops": names, "amount": round(amount, 3), "why": why})
 
-    def _credit_world(self, data: dict[str, object], outcome: WakeOutcome) -> None:
-        """A World level rise at an exam is shared by the loops that ran since the previous exam."""
+    def _credit_world(self, data: dict[str, object], outcome: WakeOutcome) -> float:
+        """World gain goes to the loops that ran before it: per family under "world", pooled under "checks". Returns
+        what the graded wake's own gain must give back: under "world" the shares it passed on, so a gain is paid once."""
+        passed_on = 0.0
+        if outcome.reward == REWARD_CHECKS:
+            self._credit_level_rise(data, outcome)
+        elif outcome.verdict not in ("REVERTED", "FAILED"):
+            passed_on, paid = self._credit_families(data, outcome)
+            self._count_unpaid(data, outcome, paid)
+        if outcome.loop == EXAM:
+            data["since_exam"] = []
+        elif outcome.loop in self._records(data):
+            data["since_exam"] = [*data["since_exam"], outcome.loop][-RAN_KEPT:]  # type: ignore[misc]
+            data["ran"] = [*data["ran"], {"wake": outcome.wake_number, "loop": outcome.loop}][-RAN_KEPT:]  # type: ignore[misc]
+        return -passed_on
+
+    def _credit_level_rise(self, data: dict[str, object], outcome: WakeOutcome) -> None:
+        """The old rule: a World level rise at an exam is shared by the loops that ran since the previous exam."""
         before, after = outcome.world_level_before, outcome.world_level_after
         since = [name for name in dict.fromkeys(data["since_exam"]) if name != EXAM]  # type: ignore[arg-type]
         if before is not None and after is not None and after > before and since:
             self._credit(data, since, WORLD_WEIGHT * (after - before) / len(since), f"World level {before} -> {after}")
-        if outcome.loop == EXAM:
-            data["since_exam"] = []
-        elif outcome.loop in self._records(data):
-            data["since_exam"] = [*data["since_exam"], outcome.loop][-200:]  # type: ignore[misc]
+
+    def _count_unpaid(self, data: dict[str, object], outcome: WakeOutcome, paid: set[str]) -> None:
+        """Under "world" a loop's own wakes gain nothing until an exam pays: each graded exam that paid a loop that ran
+        since the last one nothing counts once toward its dormancy."""
+        if not outcome.world:
+            return
+        for name in dict.fromkeys(data["since_exam"]):  # type: ignore[call-overload]
+            record = self._records(data).get(str(name))
+            if name not in paid and record is not None and record["state"] != RETIRED:
+                self._update_state(data, str(name), record, 0.0)
+
+    def _credit_families(self, data: dict[str, object], outcome: WakeOutcome) -> tuple[float, set[str]]:
+        """Each family's gain is split evenly over the wakes since that family's last exam and the graded wake itself;
+        a loss pays no one. Returns the shares passed on to the earlier wakes and the loops they went to."""
+        examined: dict[str, int] = data["examined"]  # type: ignore[assignment]
+        passed_on, paid = 0.0, set()
+        for result in outcome.world:
+            since = examined.get(result.family, -1)
+            examined[result.family] = outcome.wake_number
+            amount = family_gain(result)
+            wakes = [str(entry["loop"]) for entry in data["ran"] if int(entry["wake"]) > since]  # type: ignore[union-attr, index]
+            if amount <= 0 or not wakes:
+                continue
+            why = f"{result.family} gained {amount:g} at wake {outcome.wake_number}"
+            for name, count in Counter(wakes).items():
+                self._credit(data, [name], amount * count / (len(wakes) + 1), why)
+            passed_on += amount * len(wakes) / (len(wakes) + 1)
+            paid.update(wakes)
+        return passed_on, paid
 
     def _credit_digestion(self, data: dict[str, object], outcome: WakeOutcome, value: float) -> None:
         """Part of a later gain goes to the loop whose intake came before it, inside the digestion window."""

@@ -1420,7 +1420,8 @@ function worldSummary(world, families) {
 
 function familyTile(name, family) {
   const tile = el('div', null, 'ftile');
-  const rate = isNumber(family.pass_rate) ? 'Pass rate ' + formatPercent(family.pass_rate) : NOT_MEASURED;
+  const last = isNumber(family.last_share) ? ', last exam ' + formatPercent(family.last_share) : '';
+  const rate = isNumber(family.pass_rate) ? 'Pass rate ' + formatPercent(family.pass_rate) + last + (family.in_band ? ', almost there' : '') : NOT_MEASURED;
   tile.append(el('b', plainWords(name)), el('span', 'Level ' + shown(family.level), 'lvl'), el('span', rate, 'caption'));
   return tile;
 }
@@ -1431,7 +1432,20 @@ function worldGauges(world) {
   return [
     el('p', gaugeSentence('Novelty', novelty.first_meeting_pass_rate, novelty.meetings, 'first meeting', 'first meetings'), 'sentence'),
     el('p', gaugeSentence('Reliability', reliability.pass_rate, reliability.runs, 'repeated run', 'repeated runs'), 'sentence'),
+    el('p', breadthSentence(world.breadth || {}), 'sentence'),
+    el('p', horizonSentence(world.horizon || {}), 'sentence'),
+    el('p', 'Autonomy: ' + ((world.autonomy || {}).note || NOT_MEASURED) + '.', 'sentence'),
   ];
+}
+
+function breadthSentence(breadth) {
+  const held = isNumber(breadth.at_level_six) ? breadth.at_level_six : 0;
+  return 'Breadth: ' + plural(held, 'family', 'families') + ' at level 6 or above, of ' + Object.keys(breadth.levels || {}).length + '.';
+}
+
+function horizonSentence(horizon) {
+  if (!isNumber(horizon.staged_wakes)) return 'Horizon: ' + NOT_MEASURED + ', no staged build finished so far.';
+  return 'Horizon: the longest staged build finished took ' + plural(horizon.staged_wakes, 'wake', 'wakes') + '.';
 }
 
 function gaugeSentence(name, rate, count, one, many) {

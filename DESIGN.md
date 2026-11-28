@@ -347,8 +347,14 @@ The core reports gain per lane as information and never sets the number.
   gate only advises: the referee's judgement after the wake is unchanged.
   Refusals are counted in the journal record (`finish_refusals`).
 - Verdict: REVERTED on tampering, failed health, or any check that passed
-  before and fails now. Otherwise KEPT (BETTER when more checks pass or new
-  passing checks were added, else NEUTRAL). No change at all is IDLE.
+  before and fails now. Otherwise KEPT. No change at all is IDLE.
+- Reward (P-49, owner option `steer.reward`, default "world"): checks are a
+  floor, never a reward. A kept wake is BETTER only when the World measured a
+  gain in it (an exam graded in that wake: section 6b gain), else NEUTRAL; a
+  new passing check earns nothing. "checks" is the old rule (BETTER when more
+  checks pass or new passing checks were added), kept one release as the
+  fallback. Neither tune, the Driver nor self-tuning can set it. After a
+  NEUTRAL wake the next wake's note says checks guard and exams pay.
 - Snapshot: commit and move tag `last_good` after a kept wake. Revert is a
   hard reset to `last_good` plus clean, except `inbox/`, `outbox/`,
   `downloads/` and `world/`, which are never reverted. History is capped
@@ -385,9 +391,27 @@ The core reports gain per lane as information and never sets the number.
 - Journal: the core appends each wake to `body/memory/journal.md` and to
   `state/history.jsonl`: time, wake number, urge, finish fields, score before
   and after, verdict and reason, energy used, compactions.
+- Journal archive (P-51, the organism's proposals `journal_rotation` and
+  `journal_trim_recovery`): past `storage.journal_max_bytes` the journal keeps
+  its newest half. The older part is first appended to
+  `memory/store/archive/journal/<first>-<last>.md` (its first and last wake),
+  written inside the body and never through a link, and the trimmed
+  journal's top line names that file. `memory/store/` is never snapshotted or
+  reverted (section 6) and counts toward the `memory/` budget. An archive
+  that cannot be written is logged and said so in that line; the journal
+  still keeps to its size.
 
 Tools refuse to write: OBJECTIVE.md, `seeds/`, `memory/journal.md`, any path in
 `MEASURE/` that is in the last good body, and anything in `world/` except `solution.py` files.
+
+Stepping stones (core/stones.py, P-53): after each kept wake the core records its commit in
+`state/stones.json` with its World gain per energy and tags it `stone-<commit>` so it outlives
+`snapshot_keep`; at most 16, the lowest value dropped. When the flat or driver_flat alarm opens (or the
+Driver issues `restart_from_stone`) the core makes the best other stone the working body through the
+revert path: scored by the mean gain of the 5 wakes after it plus a small bonus for stones not tried
+lately; the current body is tagged a stone first and a core note names the stone and why. The check
+registry is never edited: every registered check of the body being left is copied into the stone's body,
+so no check is lost; OBJECTIVE.md, `seeds/` and `memory/journal.md` are carried over unchanged. Owner switch: `steer.stones` (default true).
 
 ## 6. Vitals, energy and urges (vitals.py)
 
@@ -400,7 +424,7 @@ dashboard, appended to `state/vitals.jsonl`:
 | pain | failing checks, reverts in the last 10 wakes |
 | score | checks passing of total |
 | world_level | sum of current levels across World families, and pass rate |
-| stagnation | wakes since the last BETTER verdict |
+| stagnation | wakes since an exam paid (a World gain); under steer.reward "checks", since the last BETTER verdict |
 | energy | lane-seconds and model calls: last wake, and per BETTER wake |
 | size | bytes in body, self, memory, downloads, as a percent of each budget |
 | ram | working set of the core and peak of the job object, as a percent of each limit |
@@ -456,11 +480,17 @@ Every other wake is given to a loop chosen by yield.
   rewrites and retires its own in `body/self/loops/<name>.json` (invent,
   speed, earn, anything). At most `loops.max_live` (default 12): adding one
   past the cap means retiring one.
+- Gain (`loops.gain`, P-49): REVERTED and FAILED -1, IDLE a little below
+  zero (play excepted). Otherwise, under steer.reward "world", World learning
+  progress only, per family graded in the wake: 3 per level risen, plus how
+  far its hidden cases passed share beat its best share at that level (a
+  high-water mark, new per level, so a tanked exam is never paid back), plus
+  1 for a reserved family passed at first meeting. Nothing for checks.
 - Yield ledger (`state/loop_yield.jsonl`, bounded): for every run of a loop,
-  the verdict, score change, energy used, and its share of the world level
-  change at the next exam (credit split across the loops that ran since the
-  previous exam). Yield is gain per energy with decay, so recent runs count
-  more.
+  the verdict, score change, energy used, and its share of the World gain at
+  later exams: each family's gain is split over the wakes that ran since that
+  family's last exam, so a study wake that made the next exam better is paid.
+  Yield is gain per energy with decay, so recent runs count more.
 - Allocation: Thompson sampling over live loops on their yield, with a floor
   (each live loop gets at least 1 wake in 20) so new loops get a fair trial
   and nothing starves. Stagnation flattens the sampling: the longer nothing
@@ -471,7 +501,8 @@ Every other wake is given to a loop chosen by yield.
 - Self-tuning: the core moves these inside each option's own range from
   measured outcomes, and logs every move: wake interval (node load, a
   slowed model, error rate, and whether wakes are productive), exam cadence
-  (faster while levels are moving, slower when flat), step and time budgets
+  (faster while levels are moving, about a third sooner at once while every
+  family of the last exam passed at full marks, slower when flat), step and time budgets
   of wakes and of lanes (from the 90th percentile of recent runs; each wake's
   history row counts its lanes that timed out or used every step). It reads
   the last `tune_window` wakes (at least 10), not the dashboard's
@@ -591,7 +622,7 @@ organism cannot lower a drive by saying it is satisfied.
 |---|---|---|---|
 | Hunger | food | every wake with no new intake | it took in something from outside itself (a seed document, a page, a repository) and wrote a lesson from it. Digestion: the fall is full only if a later kept wake used that lesson; unused intake comes back as hunger |
 | Curiosity | exploring, sniffing | open questions age; a result differed from what it predicted | a question is closed with evidence, and its predictions in that area get more accurate |
-| Mastery | practice, play-fighting | an exam family sits in the "almost" band (30 to 80 percent passed at its level) | that family levels up |
+| Mastery | practice, play-fighting | an exam family sits in the "almost" band (30 to 80 percent passed at its level) | the World pays a gain (a level, more cases passed); never a check |
 | Boredom | restlessness | recent wakes look alike (same loop, same files, same kind of change) | a wake of a different kind is kept |
 | Purpose | the pack, being needed | wakes pass with nothing delivered that someone used | owner work delivered, an owner rating, later a sale |
 | Pain, fatigue, bulk | pain, tiredness, weight | reverts and heals; energy spent per gain; size against budget | already in section 6 (HEAL-REPAIR, energy, PRUNE) |
@@ -947,14 +978,33 @@ def verify(task: WorldTask, run_cases: RunCases, nonce: int) -> WorldVerdict: ..
   random tables, state machine from prose, rule induction from examples,
   long specs with many interacting requirements, random codec round trip,
   step simulation of random rules.
-- Curriculum (state/world.json): each family starts at level 1. Two passes
-  in a row at a level raise it by one. Levels never go down.
+- Curriculum (state/world.json): each family starts at level 1. A pass with
+  every case at its first exam at a level raises it by 2; otherwise two
+  passes in a row raise it by one; never past level 30. A fail holds:
+  levels never go down. Each result records its share of cases passed; the
+  dashboard and the Driver see each family's pass rate at its level, its
+  last share, and whether it sits in the 30 to 80 percent band.
+- staged_build (P-52) is one task in 3 parts on 3 consecutive exam sittings
+  of that family. Its seed is base * 3 + (part - 1) (`engine.staged_seed`), so
+  the parts share one rule list and part N states and grades rules 1 to N.
+  The chain lives in state/world.json under "staged": the next part is forced
+  into the next exam whatever its kind, the core copies the last part's
+  solution beside it as `previous_solution.py`, a failed part ends the chain,
+  and finishing part 3 raises the family's level by one. Organism-written
+  exam families are not built: a family the organism wrote cannot measure
+  novelty for that organism.
 - EXAM wake: the core draws 3 families (least recently examined first),
   generates fresh tasks at their current levels, writes
   `body/world/exam_<n>/<task_id>/TASK.md`. The organism writes `solution.py`
   beside each. At wake end the core verifies each one. Results go to the
   journal and `state/world.jsonl`. A failed exam is not a regression and is
-  never a reason to revert. Old exam folders are pruned to the last 20.
+  never a reason to revert. Old exam folders are pruned to the last 20. An
+  exam folder holding a file named `KEEP.md` (any case, directly in it) is
+  pinned and kept too, so solutions the organism's own frozen checks read
+  stay (P-51, proposal `exam4_reserved_prune_exempt`). At most 10 pinned
+  folders are kept, the oldest first; a pin past that is pruned as usual and
+  logged. No owner number was given: 10 is the builder's. The tools let the
+  organism write `world/exam_<n>/KEEP.md`.
 - The mind was absent for a wake (core.lanes.mind_absent, one rule for
   self-tuning, holding and voiding exams) when its main session ended by
   time, by the node not answering or by the wake being cancelled, after
@@ -991,7 +1041,8 @@ what is measured is visible.
   a row. An epoch in which the owner changed a setting, a mind or the core
   is flagged and does not count toward the run.
 - AGI, five gauges:
-  - breadth: exam level per World family, as a map;
+  - breadth: exam level per World family, as a map, and how many families
+    are at level 6 or more;
   - novelty: first-meeting pass rate on reserved families. Three of the
     World's families are reserved: they appear only in the yardstick, never
     in practice exams. After its first appearance a family is no longer
@@ -999,8 +1050,12 @@ what is measured is visible.
     arriving: the core accepts new family modules (owner side, or from an
     applied core proposal), and each one enters as reserved;
   - autonomy: share of owner jobs finished with no owner message after the
-    first;
-  - horizon: the longest piece of work finished across wakes, in wakes;
+    first. The chat store keeps one flat thread with no thread boundary or
+    finished mark, so it is shown as not measured until it records them;
+  - horizon: the longest piece of work finished across wakes, in wakes: the
+    longest staged_build chain finished (first sitting's wake to last, from
+    state/world.json). A Driver milestone met has no wake recorded, so none
+    is counted;
   - reliability: pass rate on repeated runs of the same yardstick task
     (each task run three times), and how often it said it had failed when
     it had.
@@ -1088,10 +1143,17 @@ epochs, born-with mutation, wakes received, champion marker, archive count.
   Startup folder so it starts at sign-in. Owner said yes on 2026-11-23: the
   remote deploy runs setup with `--autostart`. `setup --no-autostart`
   removes the shortcut. Shown on the Settings page under Dashboard.
-- Extinction guard: once a day the core writes a `git bundle` of
-  `state/body.git` plus `state/lineages.json` to `backups/` (keep 7). The
-  whole population can be restored from one file. Owner 2026-11-23: the
-  backup stays on the host only, no off-machine copy.
+- Extinction guard (built P-51, core/runner.py daily_backup): between wakes, once a day,
+  the runner writes `backups/<date>/` under the project folder:
+  `body.bundle` (`git bundle create --all` of `state/body.git`, every kept
+  body of every lineage) and a copy of the state files that restore the
+  organism: world.json, drives.json, loops.json, registry.json, score.json,
+  tuning.json, check_times.json, creature.json and lineages.json (each when
+  present). No secret is copied. The newest 7 days are kept. A day's folder
+  counts only once it is complete; a failure is logged and tried again after
+  the next wake, never stopping one. Owner 2026-11-23: the backup stays on
+  the host only, no off-machine copy. `backups/` is in .gitignore and closed
+  to the lent tools like `core/` and `state/` (core.fence.REFEREE_FOLDERS).
 - Alarms: alive is not the same as useful. The core raises an alarm (a
   banner on the dashboard, a line in the digest, a Telegram message once
   phase 2 exists) when any of these holds: no fitness or score gain in
@@ -1122,9 +1184,21 @@ epochs, born-with mutation, wakes received, champion marker, archive count.
     back to r1 for that wake.
   - Train. The core saves every wake's full exchange with its verdict and
     fitness to `state/trajectories/` (capped by `trajectories_gb`, default
-    5, oldest dropped). Tool `export_training_set(filter, reason)` lets the
-    organism pick what is worth learning from (kept wakes, solved exams,
-    repaired failures) and writes a dataset plus a request to
+    5, oldest dropped). Built P-51: every session (main and lanes) appends
+    each step's messages to `state/trajectories/wake-<n>.jsonl`
+    (TrajectoryRecorder, core/lanes.py), so nothing piles up in memory; once
+    the wake is settled the core gzips it into `<time>-wake-<n>.jsonl.gz`
+    behind a first row. A file a crash left open is gzipped at the next
+    start, marked interrupted. The first row holds the journal row (verdict,
+    label, score, energy, exam), the WakeOutcome (World levels before and
+    after) and the World results graded for it. `storage.trajectories_bytes` (Limits,
+    `trajectories_gb`) is owner only, never tunable. A failure to save is
+    logged and never stops the wake. state/ is outside the body, never
+    granted to the sandbox and walled from the lent tools. A voided wake
+    saves nothing. Not built yet: the tool
+    `export_training_set(filter, reason)`, which lets the organism pick what
+    is worth learning from (kept wakes, solved exams, repaired failures) and
+    writes a dataset plus a request to
     `outbox/mind_requests/`. Training runs on the owner's side, because the
     hardware for it is not the organism's to write to; the result comes
     back as a new entry in the registry and has to win on the yardstick

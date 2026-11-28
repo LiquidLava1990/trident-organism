@@ -12,16 +12,19 @@ A session that makes the same call and gets the same result again and again
 (RepeatGuard) is told so once, then ended early with a reason naming the call.
 The flight recorder (FlightRecorder, state/flight.jsonl) keeps one short line
 per step of every session of the last FLIGHT_WAKES wakes, so anyone can see
-what a session did.
+what a session did. TrajectoryRecorder keeps every message of a wake
+(DESIGN.md 10b, Train).
 """
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import itertools
 import json
 import logging
 import math
+import os
 import threading
 import time
 from collections import OrderedDict, deque
@@ -77,6 +80,9 @@ FLIGHT_TOOL_CHARS = 60
 MAIN_SESSION = "main"  # the main wake's name in the flight recorder; a lane goes by its lane id
 NO_TOOL_CALL = "(text)"  # the tool name a recorder line gives a reply without a tool call
 StepWriter = Callable[[int, str, str, str], None]  # step, tool, arguments, result: one recorder line
+TRAJECTORY_FOLDER = "trajectories"  # in state/: one gzip JSONL file per wake (TrajectoryRecorder)
+TRAJECTORY_SUFFIX = ".jsonl.gz"
+TranscriptWriter = Callable[[list[Message]], None]  # takes the messages of one session not handed over before
 
 
 @dataclass
@@ -383,6 +389,76 @@ class FlightRecorder:
         return rows
 
 
+class TrajectoryRecorder:
+    """Every message of every session of a wake, appended to state/trajectories/wake-<n>.jsonl as it comes, then
+    gzipped behind a summary row when the wake ends. Thread safe."""
+
+    def __init__(self, folder: Path) -> None:
+        self._folder = folder
+        self._lock = threading.Lock()
+        self._wake = 0
+
+    def _open_file(self, wake: int) -> Path:
+        return self._folder / f"wake-{wake:06d}.jsonl"
+
+    def begin_wake(self, wake: int) -> None:
+        """Compress what a crash left open (marked interrupted), then start wake's file empty."""
+        with self._lock:
+            self._wake = wake
+            try:
+                for left in self._folder.glob("wake-*.jsonl"):
+                    self._pack(left, int(left.stem.split("-")[1]), {"interrupted": True})
+                self._folder.mkdir(parents=True, exist_ok=True)
+                self._open_file(wake).write_bytes(b"")
+            except (OSError, ValueError) as error:
+                log.warning("the trajectory of wake %d could not start in %s (%s); it is tried at the next step", wake, self._folder, error)
+
+    def session(self, name: str) -> TranscriptWriter:
+        return lambda messages: self._add(name, messages)
+
+    def _add(self, name: str, messages: list[Message]) -> None:
+        lines = "".join(json.dumps({"kind": "message", "session": name, "message": message}, ensure_ascii=False, default=str) + "\n"
+                        for message in messages)
+        with self._lock:
+            self._folder.mkdir(parents=True, exist_ok=True)
+            with self._open_file(self._wake).open("a", encoding="utf-8") as handle:
+                handle.write(lines)
+
+    def save(self, summary: dict[str, object], max_bytes: int) -> Path:
+        """Gzip the wake's file behind its summary row, then drop the oldest files past max_bytes. Raises OSError."""
+        with self._lock:
+            source = self._open_file(self._wake)
+            if not source.is_file():
+                self._folder.mkdir(parents=True, exist_ok=True)
+                source.write_bytes(b"")
+            path = self._pack(source, self._wake, summary)
+        self._hold_to(max_bytes, path)
+        return path
+
+    def _pack(self, source: Path, wake: int, summary: dict[str, object]) -> Path:
+        path = self._folder / f"{time.strftime('%Y%m%d-%H%M%S')}-wake-{wake:06d}{TRAJECTORY_SUFFIX}"
+        partial = path.with_name(path.name + ".part")
+        with gzip.open(partial, "wt", encoding="utf-8") as packed, source.open(encoding="utf-8") as lines:
+            packed.write(json.dumps({"kind": "wake", "wake": wake, **summary}, ensure_ascii=False, default=str) + "\n")
+            for line in lines:
+                packed.write(line)
+        os.replace(partial, path)
+        source.unlink()
+        return path
+
+    def _hold_to(self, max_bytes: int, newest: Path) -> None:
+        for stale in self._folder.glob(f"*{TRAJECTORY_SUFFIX}.part"):
+            stale.unlink(missing_ok=True)
+        files = sorted(self._folder.glob(f"*{TRAJECTORY_SUFFIX}"))
+        total = sum(path.stat().st_size for path in files)
+        for path in files:
+            if total <= max_bytes or path == newest:
+                return
+            total -= path.stat().st_size
+            path.unlink()
+            log.info("trajectory %s dropped: the saved wakes were over the owner's cap of %d bytes", path.name, max_bytes)
+
+
 def _step_row(origin: tuple[int, str], step: int, tool: str, arguments: str, result: str) -> dict[str, object]:
     """One recorder line: origin is the wake and the session's name; everything else is a capped excerpt."""
     wake, session = origin
@@ -449,10 +525,11 @@ class Session:
         self, client: ModelClient, tools: ToolRunner, messages: list[Message], limits: SessionLimits, *,
         energy: EnergyMeter, slot: LaneSlot | None = None, clock: Callable[[], float] = time.monotonic,
         cancel: threading.Event | None = None, progress: SessionProgress | None = None, recorder: StepWriter | None = None,
-        watch: NodeObserver | None = None, host: PolicyHost | None = None,
+        watch: NodeObserver | None = None, host: PolicyHost | None = None, transcript: TranscriptWriter | None = None,
     ) -> None:
         """progress, when given, is kept current with the steps used, the deadline and this session's clock.
         recorder, when given, gets one line per tool call and per reply without one (FlightRecorder.session).
+        transcript, when given, gets every message once, after the step that made it.
         watch, when given, is the wake's disruption detector every model call of this session reports to.
         host, when given, is the way to the cortex: its session_watch is asked after every tool call."""
         self._client = client
@@ -477,6 +554,8 @@ class Session:
         self._host = host
         self._seen: deque[dict[str, object]] = deque(maxlen=WATCH_CALLS)
         self._watch = watch
+        self._transcript = transcript
+        self._transcribed = 0  # messages[:_transcribed] were handed to the transcript already
 
     def run(self) -> SessionOutcome:
         started = self._clock()
@@ -486,6 +565,7 @@ class Session:
                 return self._loop(started + self._limits.timeout_s)
         finally:
             self._energy.add_seconds(self._clock() - started)
+            self._transcribe()
 
     def _stop_reason(self, deadline: float) -> str:
         if self._cancel is not None and self._cancel.is_set():
@@ -506,6 +586,7 @@ class Session:
             self.messages.append(reply.as_message())
             last_text = reply.content or last_text
             ended = self._step(reply, steps, reminded)
+            self._transcribe()
             if ended:
                 end = ended
                 break
@@ -651,6 +732,19 @@ class Session:
         except Exception:  # the recorder is a witness, never a cause of failure
             log.exception("the flight recorder failed on step %d", step)
 
+    def _transcribe(self) -> None:
+        fresh, self._transcribed = self.messages[self._transcribed:], len(self.messages)
+        self._hand_over(fresh)
+
+    def _hand_over(self, messages: list[Message]) -> None:
+        """Messages to the transcript; a transcript that fails never stops the session."""
+        if self._transcript is None or not messages:
+            return
+        try:
+            self._transcript(messages)
+        except Exception:  # the transcript is a witness, never a cause of failure
+            log.exception("the wake's trajectory could not take %d messages; the session goes on", len(messages))
+
     def _answer(self, call: ToolCall) -> str:
         """The tool result text for one call. Never raises: a malformed call or a crashing tool becomes text."""
         if call.problem:
@@ -690,7 +784,11 @@ class Session:
             summary = NO_SUMMARY.format(why="the session was over the model's context window")
         except (CallCancelled, ModelNodeSilent) as ended:
             summary = NO_SUMMARY.format(why=f"the model call for it ended early ({ended})")
+        self._transcribe()
+        summary_at = min(self._limits.head_messages, len(self.messages))  # where compact_messages puts the summary
         self.messages[:] = compact_messages(self.messages, summary, self._limits.head_messages, self._keep)
+        self._transcribed = len(self.messages)
+        self._hand_over([self.messages[summary_at]])  # the rest was handed over before
         self._compactions += 1
         self._last_prompt = None  # the next prompt is smaller by design: no growth to learn from it
         log.info("session compacted to %d messages (tail %d)", len(self.messages), self._keep)

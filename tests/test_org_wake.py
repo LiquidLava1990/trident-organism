@@ -33,7 +33,7 @@ class SelectionTests(unittest.TestCase):
         self.org = self.runner.org
         self.body = self.org.paths.body
         record = wake_once(self.org, 1)
-        self.assertEqual((record.urge, record.verdict, record.label), ("BIRTH", "KEPT", "BETTER"), record.reason)
+        self.assertEqual((record.urge, record.verdict, record.label), ("BIRTH", "KEPT", "NEUTRAL"), record.reason)
 
     def test_first_wake_registers_checks(self) -> None:
         self.assertEqual(sorted(self.org.referee.registry()), ["check_a.py", "check_b.py"])

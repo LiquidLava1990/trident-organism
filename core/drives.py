@@ -24,11 +24,11 @@ from pathlib import Path, PureWindowsPath
 
 from core.confine import is_inside_body
 from core.errors import OptionError, ToolRefused
-from core.loops import gain
-from core.outcome import DRIVE_NAMES, Observed, WakeOutcome, describe_actual, is_hit, score_text
+from core.loops import gain, world_gain
+from core.outcome import ALMOST_BAND, DRIVE_NAMES, Observed, WakeOutcome, describe_actual, is_hit, score_text
 from core.ratings import DOWN, UP, ratings_since
 from core.referee import JsonlLog
-from core.settings import OPTION_SPECS, Paths, Settings
+from core.settings import OPTION_SPECS, REWARD_CHECKS, Paths, Settings
 from core.tools import QUESTIONS_PATH, read_body_bytes, read_body_text, write_inside
 from core.vitals import read_state, write_state
 
@@ -38,7 +38,6 @@ QUESTION_KINDS = ("who", "what", "why", "where", "how")
 GENES_FILE = "self/genes.json"
 LESSONS_KIND = "memory/lessons.md"
 START_LEVELS = {"hunger": 0.6, "curiosity": 0.6, "mastery": 0.2, "boredom": 0.0, "purpose": 0.3}
-ALMOST_BAND = (0.3, 0.8)
 SURPRISE_FACTOR = 3.0
 SIMILAR_SHARE = 0.5
 QUESTION_CHARS, ANSWER_CHARS, EVIDENCE_CHARS = 500, 2000, 500
@@ -73,6 +72,20 @@ def _alike(earlier: dict[str, object], outcome: WakeOutcome) -> bool:
     before, now = set(earlier.get("kinds", [])), set(outcome.kinds)  # type: ignore[call-overload]
     union = before | now
     return not union or len(before & now) / len(union) >= SIMILAR_SHARE
+
+
+def _mastery_fed(outcome: WakeOutcome) -> str:
+    """What fed mastery in this wake, "" when nothing did. Under steer.reward "world" only a World gain graded in it;
+    under "checks" a level rise or more checks passing."""
+    if outcome.reward != REWARD_CHECKS:
+        paid = world_gain(outcome.world)
+        return f"the World paid {paid:g} (a level rose or more hidden cases passed)" if paid > 0 else ""
+    before, after = outcome.world_level_before, outcome.world_level_after
+    if before is not None and after is not None and after > before:
+        return "a level rose"
+    if outcome.kept and outcome.score_after > outcome.score_before:
+        return f"checks passing {outcome.score_before} -> {outcome.score_after}"
+    return ""
 
 
 def strength_word(level: float) -> str:
@@ -358,12 +371,10 @@ class DriveBook:
 
     @staticmethod
     def _mastery(turn: DriveTurn, pass_shares: Sequence[float]) -> None:
-        """Falls on a level rise or more checks passing; otherwise rises by the share of families in the almost band."""
-        outcome = turn.outcome
-        before, after = outcome.world_level_before, outcome.world_level_after
-        world_up = before is not None and after is not None and after > before
-        if world_up or (outcome.kept and outcome.score_after > outcome.score_before):
-            turn.feed("mastery", "a level rose" if world_up else f"checks passing {outcome.score_before} -> {outcome.score_after}")
+        """Falls on what _mastery_fed names; otherwise rises by the share of families in the almost band."""
+        fed = _mastery_fed(turn.outcome)
+        if fed:
+            turn.feed("mastery", fed)
             return
         almost = sum(ALMOST_BAND[0] <= share <= ALMOST_BAND[1] for share in pass_shares)
         if almost:

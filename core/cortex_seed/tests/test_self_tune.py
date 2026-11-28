@@ -47,6 +47,11 @@ class TuneTests(unittest.TestCase):
         records = [{"steps": 20, "end_reason": "max_steps", "wall_s": 100.0}] * 12
         self.assertEqual(tune(given(records, recent=wakes("FAILED", 0.0), options={}))["moves"], [])
 
+    def test_exams_come_much_sooner_while_every_family_passes_at_full_marks(self) -> None:
+        recent = [{"loop": "exam", "verdict": "IDLE", "gain": 6.0, "before": 1, "after": 3, "full": True}]
+        options = {"exam_every": OPTIONS["exam_every"] | {"value": 10}}
+        self.assertEqual(tune(given(recent=recent, options=options))["moves"][0]["value"], 7)
+
     def test_exams_come_sooner_while_levels_move(self) -> None:
         recent = [{"loop": "exam", "verdict": "BETTER", "gain": 1.0, "before": 1, "after": 2}]
         self.assertEqual(tune(given(recent=recent))["moves"], [

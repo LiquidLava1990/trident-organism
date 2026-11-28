@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from core.alarms import DRIVER_FLAT, QUARANTINE, evaluate, open_alarms, quarantine_measure, save_json
+from core.alarms import DRIVER_FLAT, FLAT, QUARANTINE, evaluate, open_alarms, quarantine_measure, save_json
 from core.cortex_contract import HOOKS
 from core.cortex_host import KERNEL_LINE, PolicyHost, close_host, cortex_text
 from core.errors import ModelRequestError, SeedError
@@ -47,8 +47,9 @@ from core.outcome import WakeOutcome
 from core.ratings import ratings_text
 from core.referee import JsonlLog, tail_lines
 from core.selfapply_view import CoreRequest, driver_text, record_request
-from core.settings import OPTION_SPECS, Paths, Settings, current_options
+from core.settings import OPTION_SPECS, REWARD_CHECKS, Paths, Settings, current_options
 from core.speed import LaneUse, Pace, SpeedMeter, record_driver, record_wake, speed_summary, speed_text
+from core.stones import StoneError, Stones, energy_of, stones_of
 from core.tools import read_body_text, write_inside
 from core.vitals import unread_inbox
 
@@ -68,7 +69,7 @@ PROMPT_CHARS = 40_000  # the most characters of the cortex's Driver prompt the k
 WHO = "driver"
 DRIVER_ROLE = "driver"
 INTERVENTIONS = ("loop_share", "loop_state", "force_next", "set_option", "lane_hint", "birth", "archive", "tell_owner",
-                 "request_core_change")
+                 "request_core_change", "restart_from_stone")
 CAUSES = ("circles", "easy checks", "misread", "starved", "bloat", "one idea", "no intake", "no finish", "none")
 FORCE_KINDS = ("EXPLORE", "EXAM", "PRUNE", "PLAY")
 LOOP_STATES = ("live", "dormant")
@@ -340,7 +341,9 @@ class Interventions:
     restores the factor that was in force before.
     """
 
-    def __init__(self, books: Books, paths: Paths, settings: Settings, shares: dict[str, float], wake: int = 0) -> None:
+    def __init__(self, books: Books, paths: Paths, settings: Settings, shares: dict[str, float], wake: int = 0, *,
+                 stones: Callable[[], Stones] | None = None) -> None:
+        self._stones = stones
         self._books = books
         self._wake = wake  # the wake the Driver runs after: a core change request is told to the next one
         self._paths = paths
@@ -427,6 +430,14 @@ class Interventions:
     def _do_tell_owner(self, args: dict[str, object], reason: str) -> Done:
         return Done(f"message written to {write_outbox(self._paths, '', 'From the Driver', _arg_text(args, 'text', TEXT_CAP))}")
 
+    def _do_restart_from_stone(self, args: dict[str, object], reason: str) -> Done:
+        if self._stones is None or not self._settings.steer.stones:
+            raise InterventionRefused("restarting from a stone is off (the owner's steer.stones) or unavailable")
+        try:
+            return Done(self._stones().restart(self._wake, reason))
+        except StoneError as error:
+            raise InterventionRefused(str(error)) from error
+
     def _do_birth(self, args: dict[str, object], reason: str) -> Done:
         return Done(NO_LINEAGES, executed=False)
 
@@ -458,13 +469,17 @@ def _passing(value: object) -> int:
     return int(head) if head.isdigit() else 0
 
 
-def wake_gain(result: object | None) -> float:
+def wake_gain(result: object | None, reward: str) -> float:
     """The loop book's gain for a WakeOutcome. A wake that left only its journal record (it failed before an
-    outcome was built) counts the checks it gained, none when reverted or failed."""
+    outcome was built) counts, none when reverted or failed, its World gain under steer.reward "world" and the checks
+    it gained under "checks"."""
     if isinstance(result, WakeOutcome):
         return gain(result)
     if result is None or getattr(result, "verdict", "") in ("REVERTED", "FAILED"):
         return 0.0
+    if reward != REWARD_CHECKS:
+        world = getattr(result, "world_gain", 0.0)
+        return float(world) if isinstance(world, (int, float)) and not isinstance(world, bool) else 0.0
     return float(_passing(getattr(result, "score_after", 0)) - _passing(getattr(result, "score_before", 0)))
 
 
@@ -535,7 +550,7 @@ class DriverView:
         lines = [
             f"- score: {score.text() if score else 'not measured yet'} checks pass",
             f"- world level: {vitals.get('world_level', 'not active yet')}",
-            f"- stagnation: {(vitals.get('history') or {}).get('stagnation', '?')} wakes since the last BETTER wake",
+            f"- stagnation: {(vitals.get('history') or {}).get('stagnation', '?')} wakes since the last gain",
             speed_text(speed_summary(self._speed_log, self._org.settings.caps.history_rows)),
         ]
         if self._books.loops is not None:
@@ -909,7 +924,7 @@ class Driver:
 
     def _interventions(self, wake: int = 0) -> Interventions:
         shares = {name: _number(value, NEUTRAL_SHARE) for name, value in self.store.table(SHARES_FILE).items()}
-        return Interventions(self._books_of(), self._org.paths, self._settings, shares, wake)
+        return Interventions(self._books_of(), self._org.paths, self._settings, shares, wake, stones=lambda: stones_of(self._org))
 
     def _window(self, kind: str, wake: int, extra: dict[str, object]) -> dict[str, object]:
         """A window over the next driver_every wakes; the baseline is added when the run's windows are saved."""
@@ -982,9 +997,23 @@ class Steering:
         if facts is not None:
             _guarded("the Driver's windows", lambda: self.driver.observe(facts))
         opened = _guarded("the alarms", lambda: evaluate(self._org.paths, self._org.settings, number, self._measured_here())) or []
+        _guarded("the stones", lambda: self._stones(number, result, opened))
         reason = f"alarm opened: {', '.join(opened)}" if opened else _guarded("the Driver's schedule", self.driver.due)
         if reason:
             self.run_driver(reason, number)
+
+    def _stones(self, number: int, result: object | None, opened: list[str]) -> None:
+        """Archive a finished wake; a flat alarm that just opened starts the next wake from a stone."""
+        if not self._org.settings.steer.stones:
+            return
+        book = stones_of(self._org)  # type: ignore[arg-type]
+        if isinstance(result, WakeOutcome):
+            book.record(number, result.kept, gain(result), energy_of(result))
+        if FLAT in opened or DRIVER_FLAT in opened:
+            try:
+                book.restart(number, "the flat alarm opened")
+            except StoneError as error:
+                log.info("no restart from a stone: %s", error)
 
     def at_epoch_end(self, epoch: int, wake: int) -> None:
         """The epoch-end Driver run (phase 5 calls this when an epoch closes)."""
@@ -1011,7 +1040,8 @@ class Steering:
         peak = self._lanes_peak(number)
         record_wake(self._speed.log, number, tally, seconds, LaneUse(peak, pool.cap))
         verdict = str(getattr(result, "verdict", "FAILED")) if result is not None else "FAILED"
-        return WakeFacts(number, verdict, wake_gain(result), seconds, tally.calls, tally.tokens_out, peak, pool.cap)
+        gained = wake_gain(result, self._org.settings.steer.reward)
+        return WakeFacts(number, verdict, gained, seconds, tally.calls, tally.tokens_out, peak, pool.cap)
 
 
 def _guarded[T](what: str, step: Callable[[], T]) -> T | None:

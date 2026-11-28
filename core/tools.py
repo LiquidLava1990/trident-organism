@@ -46,6 +46,7 @@ ROLE_TOOLS = {"main": MAIN_TOOLS, "lane": LANE_TOOLS, "chat": CHAT_TOOLS}
 LENDING_ROLES = frozenset({"main", "lane"})  # the sessions the lent tools (core.pores) are offered to
 LISTING_CAP = 300
 QUESTIONS_PATH = "self/questions.jsonl"  # the question ledger (core.drives): ask and answer only
+EXAM_PIN = "KEEP.md"  # world/exam_<n>/KEEP.md keeps that exam folder from pruning (core.exams)
 QUIESCE_S = 10.0  # how long the core waits for every sandboxed process to end at a quiet point
 WAKE_ENDED_RUN = "The wake ended while this command ran, so the core stopped it. Nothing more of it runs."
 
@@ -521,9 +522,14 @@ def write_refusal(body: Path, target: Path, frozen_measure: MeasureLookup | None
         return f"{QUESTIONS_PATH} is written only through the ask and answer tools: use those."
     if parts[0] == "measure":
         return measure_refusal(relative, frozen_measure)
-    if parts[0] == "world" and parts[-1] != "solution.py":
-        return "in world/ you may only write solution.py files."
+    if parts[0] == "world" and parts[-1] != "solution.py" and not _is_exam_pin(parts):
+        return f"in world/ you may only write solution.py files, and world/exam_<n>/{EXAM_PIN} to keep that exam folder from pruning."
     return None
+
+
+def _is_exam_pin(parts: list[str]) -> bool:
+    """parts (lower case) name world/exam_<n>/keep.md."""
+    return len(parts) == 3 and re.fullmatch(r"exam_\d+", parts[1]) is not None and parts[2] == EXAM_PIN.lower()
 
 
 def _stamp() -> str:

@@ -66,7 +66,10 @@ class LoopActingClient:
 class SimulatedRunTests(unittest.TestCase):
     def test_sixty_wakes_of_dynamic_loops_and_drives(self) -> None:
         client = LoopActingClient()
-        runner = make_runner(self, client, settings_sections={"loops": {"dormant_after": 4, "floor_every": 8}})
+        # The fake model never solves an exam, so only the old rule ("checks") pays it: shares shift by check gains here.
+        # The World rule's dynamics are proven in test_org_loops.WorldCreditTests and test_org_e2e.
+        runner = make_runner(self, client, settings_sections={"loops": {"dormant_after": 4, "floor_every": 8},
+                                                              "steer": {"reward": "checks"}})
         org = runner.org
         seed_cortex(org)  # self-tuning and the loop choice are cortex policies, as on the deployed body
         for number in range(1, SEEDS + 1):

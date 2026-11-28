@@ -40,7 +40,7 @@ from core.llm import CallCancelled, ModelReply, OpenAIChatClient, SessionTimeUp,
 from core.node_watch import NODE_DOWN, NODE_RESTARTED, NODE_UP, RESTARTED, WAITING_FOR_NODE, NodeWatch, await_node
 from core.referee import JsonlLog, Verdict
 from core.runner import Runner
-from core.settings import load_settings, read_options
+from core.settings import REWARD_WORLD, load_settings, read_options
 from core.speed import Pace, SpeedMeter, speed_log
 from core.tuning import Tuning
 from core.vitals import VOIDED, summarize_history, write_state
@@ -660,7 +660,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_the_history_summary_skips_voided_wakes_but_counts_their_numbers(self) -> None:
         rows = [{"wake": 1, "verdict": "KEPT"}, {"wake": 2, "verdict": "REVERTED"}, {"wake": 3, "verdict": VOIDED, "urge": "EXAM"}]
-        summary = summarize_history(rows, 10)
+        summary = summarize_history(rows, 10, REWARD_WORLD)
         self.assertEqual((summary.last_verdict, summary.reverts_in_row, summary.kept_since_exam, summary.wakes), ("REVERTED", 1, 1, 3))
 
     def test_self_tuning_takes_no_sample_from_a_voided_wake(self) -> None:

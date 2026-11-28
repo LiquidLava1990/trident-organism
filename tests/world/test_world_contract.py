@@ -107,6 +107,7 @@ SUBTLY_WRONG: dict[str, Callable[[WorldTask], support.Solver]] = {
     "record_parsing": _defaults_to_null,
     "rule_induction": lambda t: _replace(t, steps=support.spec_of(t).steps[:-1]),  # type: ignore[attr-defined]
     "scheduling": _greedy_schedule,
+    "staged_build": lambda t: _replace(t, rules=support.spec_of(t).rules[1:]),  # type: ignore[attr-defined]
     "stack_lang": lambda t: _replace(t, sub_top_first=not support.spec_of(t).sub_top_first),  # type: ignore[attr-defined]
     "state_machine": lambda t: _replace(t, rules=tuple(
         dataclasses.replace(r, guard=None) for r in support.spec_of(t).rules)),  # type: ignore[attr-defined]

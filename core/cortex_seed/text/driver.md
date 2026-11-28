@@ -75,6 +75,9 @@ this shape, with these argument names, and add your "reason":
       advice on using its lanes; its choice
   {"do": "tell_owner", "args": {"text": "..."}, "reason": "..."}
       when something needs the owner
+  {"do": "restart_from_stone", "args": {}, "reason": "..."}
+      after a flat stretch: the core starts the next wake from an archived
+      earlier kept body chosen by what followed it (every check is kept)
   {"do": "request_core_change", "args": {"hook": "call_budget", "problem": "...", "evidence": "..."}, "reason": "..."}
       ask the organism to repair one of its core policies (hook is one of
       driver_read, self_tune, call_budget, session_watch, wake_note,

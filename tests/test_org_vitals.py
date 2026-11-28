@@ -7,7 +7,7 @@ import dataclasses
 import unittest
 from pathlib import Path
 
-from core.settings import UrgeSettings
+from core.settings import REWARD_CHECKS, REWARD_WORLD, UrgeSettings
 from core.vitals import (
     AREAS, HistorySummary, Vitals, areas_of, core_working_set_mb, is_stagnant, loop_signals, select_reflex, summarize_history,
 )
@@ -72,7 +72,7 @@ class HistoryTests(unittest.TestCase):
             {"wake": 4, "urge": "IMPROVE", "verdict": "REVERTED", "label": "", "model_calls": 4, "lane_seconds": 1.0, "kinds": ["self"]},
             {"wake": 5, "urge": "HEAL-REPAIR", "verdict": "REVERTED", "label": "", "model_calls": 4, "lane_seconds": 2.0, "kinds": []},
         ]
-        summary = summarize_history(records, 10)
+        summary = summarize_history(records, 10, REWARD_CHECKS)
         self.assertEqual(summary.last_verdict, "REVERTED")
         self.assertEqual(summary.reverts_in_row, 2)
         self.assertEqual(summary.reverts_recent, 2)
@@ -88,7 +88,7 @@ class HistoryTests(unittest.TestCase):
             {"wake": 1, "verdict": "KEPT", "label": "BETTER", "model_calls": 10, "lane_seconds": 5.0, "tokens_out": 3000},
             {"wake": 2, "verdict": "KEPT", "label": "NEUTRAL", "model_calls": 4, "lane_seconds": 1.0, "tokens_out": 1000},
         ]
-        summary = summarize_history(records, 10)
+        summary = summarize_history(records, 10, REWARD_CHECKS)
         self.assertEqual(summary.last_energy.tokens_out, 1000)
         self.assertEqual(summary.energy_per_better.tokens_out, 4000)
 
@@ -96,8 +96,21 @@ class HistoryTests(unittest.TestCase):
         from core.referee import WakeRecord
         self.assertEqual(WakeRecord(time="t", wake=1, urge="IMPROVE", tokens_out=7).tokens_out, 7)
 
+    def test_under_world_stagnation_counts_the_wakes_since_the_world_paid(self) -> None:
+        records = [
+            {"wake": 1, "verdict": "KEPT", "label": "BETTER"},
+            {"wake": 2, "verdict": "KEPT", "label": "NEUTRAL", "world_gain": 0.4},
+            {"wake": 3, "verdict": "KEPT", "label": "BETTER"},
+            {"wake": 4, "verdict": "KEPT", "label": "NEUTRAL", "world_gain": -0.2},
+        ]
+        self.assertEqual(summarize_history(records, 10, REWARD_WORLD).stagnation, 2)
+        self.assertEqual(summarize_history(records, 10, REWARD_CHECKS).stagnation, 1)
+        self.assertIn("since an exam last paid you", vitals(history=HistorySummary(stagnation=3)).text())
+        checks = HistorySummary(stagnation=3, reward=REWARD_CHECKS)
+        self.assertIn("since the last BETTER verdict", vitals(history=checks).text())
+
     def test_empty_history(self) -> None:
-        self.assertEqual(summarize_history([], 10), HistorySummary())
+        self.assertEqual(summarize_history([], 10, REWARD_WORLD), HistorySummary())
 
 
 class AreaTests(unittest.TestCase):

@@ -977,8 +977,8 @@ class Scene:
         return hooked
 
     def _spy_judgement(self, original: Callable[..., object]) -> Callable[..., object]:
-        def spy(org: object, before: object) -> object:
-            judgement = original(org, before)
+        def spy(org: object, before: object, *rest: object) -> object:
+            judgement = original(org, before, *rest)
             if judgement.verdict.kept and judgement.judged_tree:  # type: ignore[attr-defined]
                 self.accepted.append(judgement.judged_tree)  # type: ignore[attr-defined]
             return judgement

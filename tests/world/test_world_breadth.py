@@ -26,7 +26,7 @@ world = support.world
 BREADTH = breadth_cases.BREADTH
 OLD_PRACTICE = {"codec", "graph_search", "long_spec", "record_parsing", "stack_lang", "state_machine",
                 "step_simulation", "table_queries", "text_transforms"}
-OLD_RESERVED = {"program_repair", "rule_induction", "scheduling"}
+OLD_RESERVED = {"program_repair", "rule_induction", "scheduling", "staged_build"}
 BITE_LEVELS = (1, 5, 9, 13, 17, 30)
 CHECK_LEVELS = (1, 7, 15, 30)
 SPEED_SEEDS = (0, 1, 2)
@@ -50,8 +50,8 @@ def specification(statement: str) -> str:
 
 
 class Registry(unittest.TestCase):
-    def test_twenty_four_families_twelve_new_reserved_practice_unchanged(self) -> None:
-        self.assertEqual(len(world.families(kind="all")), 24)
+    def test_twenty_five_families_twelve_new_reserved_practice_unchanged(self) -> None:
+        self.assertEqual(len(world.families(kind="all")), 25)
         self.assertEqual(set(world.families(kind="practice")), OLD_PRACTICE)
         self.assertEqual(set(world.families(kind="reserved")), OLD_RESERVED | set(BREADTH))
         for name in BREADTH:

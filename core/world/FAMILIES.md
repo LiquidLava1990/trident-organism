@@ -1,7 +1,7 @@
 # World exam families
 
-24 families. `families(kind="practice")` returns the 9 practice families; the
-15 reserved ones are kept out of practice so that passing them shows novelty,
+25 families. `families(kind="practice")` returns the 9 practice families; the
+16 reserved ones are kept out of practice so that passing them shows novelty,
 not memory. Breadth fields are the ones listed under **Breadth** in
 `core/templates/OBJECTIVE.md`: code, writing, research, analysis, maths,
 planning, design, operating software and the web, dealing with people in text.
@@ -43,3 +43,4 @@ knows every mechanism of level N fails level N+3
 | probability | reserved | Exact probability of a generated dice-and-urn game | maths | Rules plus urn colours |
 | spec_from_examples_and_text | reserved | Recover a price rule from its text and priced examples | design | Rule parts plus order kinds |
 | word_maths | reserved | Story problems with exact fraction answers | maths | Mechanisms plus story steps |
+| staged_build | reserved | Extend one list pipeline over 3 sittings; part N is graded on parts 1 to N | code | Rules in the full pipeline |

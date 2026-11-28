@@ -28,6 +28,7 @@ INVALID = "invalid output"
 ERROR = "error"
 TIMEOUT = "timeout"
 _MAX_RESAMPLE = 200
+STAGES = 3  # sittings of a staged family: its seed is base * STAGES + (part - 1)
 
 
 class WorldError(SeedError):
@@ -115,6 +116,7 @@ class FamilyDef[S]:
     extend_examples: Callable[[S, list[JsonValue]], list[JsonValue]] | None = None
     witnesses: Callable[[S, random.Random], list[JsonValue]] | None = None
     reserved: bool = False
+    with_part: Callable[[S, int], S] | None = None  # a staged family: the spec as stated at part 1..STAGES
 
 
 def rng_for(*parts: object) -> random.Random:
@@ -151,9 +153,22 @@ def check_seed(seed: object) -> int:
     return seed
 
 
+def stage_of(seed: int) -> int:
+    """The part (1 to STAGES) a staged family's seed stands for."""
+    return seed % STAGES + 1
+
+
+def staged_seed(base: int, part: int) -> int:
+    """The seed of `part` in the chain that starts from `base`: every part shares the base spec."""
+    return base * STAGES + part - 1
+
+
 @lru_cache(maxsize=256)
 def _cached_spec(family: FamilyDef[object], level: int, seed: int) -> object:
-    return family.build_spec(rng_for(family.name, level, seed, "spec"), level)
+    if family.with_part is None:
+        return family.build_spec(rng_for(family.name, level, seed, "spec"), level)
+    spec = family.build_spec(rng_for(family.name, level, seed // STAGES, "spec"), level)
+    return family.with_part(spec, stage_of(seed))
 
 
 def build_spec[S](family: FamilyDef[S], level: int, seed: int) -> S:

@@ -21,7 +21,7 @@ from itertools import pairwise
 from core.loops import YIELD_LEDGER, gain
 from core.outcome import WakeOutcome
 from core.referee import JsonlLog
-from core.settings import Paths, Settings
+from core.settings import REWARD_CHECKS, Paths, Settings
 from core.vitals import VOIDED, read_state, write_state
 
 log = logging.getLogger("organism.rsi_gauge")
@@ -174,6 +174,7 @@ def _row_gain(row: dict[str, object]) -> float:
         verdict=label if verdict == "KEPT" and label else verdict, reason="", score_before=0, score_after=0,
         world_level_before=None, world_level_after=None, model_calls=0, tokens_out=0, lane_seconds=0.0, seconds=0.0,
         lanes_peak=1, lanes_allowed=1, intake=(), prediction="", prediction_hit=None, kinds=(),
+        reward=REWARD_CHECKS, world=(),  # a row the ledger lacks is counted by its label: World results are unknown
     )
     return gain(outcome)
 

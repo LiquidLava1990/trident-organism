@@ -12,10 +12,13 @@ from core.settings import Paths, Settings
 
 
 def outcome(wake: int, loop: str = "improve", verdict: str = "NEUTRAL", **changes: object) -> WakeOutcome:
+    """A finished wake. reward is "checks", the old rule most of these tests were written for: a test of the World's
+    rule (P-49) passes reward="world" and the World's results in world."""
     base = WakeOutcome(
         wake_number=wake, loop=loop, urge=loop.upper() or "OWNER", verdict=verdict, reason="", score_before=1, score_after=1,
         world_level_before=None, world_level_after=None, model_calls=4, tokens_out=0, lane_seconds=30.0, seconds=40.0,
         lanes_peak=1, lanes_allowed=8, intake=(), prediction="", prediction_hit=None, kinds=("self/x.md",),
+        reward="checks", world=(),
     )
     return dataclasses.replace(base, **changes)
 

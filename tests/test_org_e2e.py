@@ -97,12 +97,12 @@ class E2EClient:
         return [*steps, tool("finish", did=f"{loop} wake", expect="see prediction", next="go on", prediction=prediction)]
 
     def _act(self, loop: str, context: str, wake: int) -> tuple[list[ModelReply], str]:
-        if "## Your exam" in context:
-            return list(self._solutions(context)), "score same"
-        if loop == "study":
+        if loop == "study":  # first, so a study wake that meets an open exam still feeds hunger
             self.seed += 1
             return [tool("read_file", path=f"seeds/{self.seed:02d}_extra.md"),
                     tool("write_file", path="memory/lessons.md", content=f"- lesson {self.seed}\n", append=True)], "score same"
+        if "## Your exam" in context:
+            return list(self._solutions(context)), "score same"
         if loop in ("improve", "reflex") and wake < TUNE_WAKE:
             return [tool("write_file", path=f"MEASURE/check_{wake:03d}.py", content=CHECK)], "score up"
         return [tool("write_file", path=f"work/{loop}_{wake:03d}.md", content=loop)], "score same"
@@ -202,7 +202,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertGreater(status["level_total"], len(status["families"]), status)  # type: ignore[arg-type, operator]
         self.assertGreaterEqual(status["novelty"]["meetings"], 1, status)  # type: ignore[index]
         self.assertEqual(status["novelty"]["first_meeting_pass_rate"], 1.0)  # type: ignore[index]
-        self.assertTrue(any("rose to level 2" in str(row.get("exam", "")) for row in history))
+        self.assertTrue(any("rose to level" in str(row.get("exam", "")) for row in history), "a passed family rises (by 2 at full marks, P-50)")
 
     def _tune(self, paths: object) -> None:
         lines = [json.loads(line) for line in (paths.state / "tuning.jsonl").read_text(encoding="utf-8").splitlines()]  # type: ignore[attr-defined]

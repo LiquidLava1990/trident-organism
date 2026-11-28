@@ -5,7 +5,7 @@ whole internet is open to them except, through every tool that takes a path or a
 - the Trident folders and the owner's keys and tokens (the fence, state/fence.json);
 - the owner's saved sign-ins: the application data folders, found at run time (core.fence.user_data_folders);
 - the Windows system folders, found at run time (core.fence.system_folders);
-- the organism's own referee: the project's core/, state/ and cortex/ (core.fence.REFEREE_FOLDERS), and its
+- the organism's own referee: the project's core/, state/, cortex/ and backups/ (core.fence.REFEREE_FOLDERS), and its
   dashboard (any loopback or own address on the dashboard port);
 - the owner's forbidden hosts, and local addresses while the owner's lan switch is closed.
 core.fence.Fence.wall_problem and Fence.lent_addresses decide; Wall applies them to a path, a URL, a browser

@@ -11,8 +11,11 @@ import unittest
 from org_cortex_helpers import seed_host
 from org_dynamics_helpers import Project, outcome
 
-from core.loops import LoopBook, LoopError, gain, parse_trigger, trigger_holds
-from core.settings import WorldSettings
+from core.loops import (
+    FIRST_MEETING_GAIN, IDLE_PENALTY, WORLD_WEIGHT, LoopBook, LoopError, gain, parse_trigger, trigger_holds, world_gain,
+)
+from core.outcome import FamilyGain, WakeOutcome
+from core.settings import REWARD_WORLD, WorldSettings
 
 DRIVES = {"hunger": 0.5, "curiosity": 0.5, "mastery": 0.5, "boredom": 0.5, "purpose": 0.5}
 WORLD_OFF = {"enabled": False}  # the shipped config turns the World on; these tests are about the other loops
@@ -40,6 +43,34 @@ class GainTests(unittest.TestCase):
         self.assertEqual(gain(outcome(1, "exam", verdict="NEUTRAL", world_level_before=3, world_level_after=5)), 6.0)
 
 
+def world_outcome(wake: int, loop: str = "improve", verdict: str = "NEUTRAL", *results: FamilyGain, **changes: object) -> WakeOutcome:
+    return outcome(wake, loop, verdict, reward=REWARD_WORLD, world=results, **changes)
+
+
+class WorldGainTests(unittest.TestCase):
+    """P-49: under steer.reward "world" the World's learning progress is the only gain."""
+
+    def test_a_new_passing_check_alone_gains_nothing(self) -> None:
+        self.assertEqual(gain(world_outcome(1, score_before=1, score_after=2)), 0.0)
+        self.assertEqual(gain(world_outcome(1, "improve", "BETTER", score_before=1, score_after=2)), 0.0,
+                         "a label is no gain: only what the World measured is")
+
+    def test_level_rise_better_share_and_a_first_meeting_pass_are_the_gain(self) -> None:
+        rose, nearer, met = FamilyGain("codec", levels_risen=1), FamilyGain("graph_search", share_change=0.4), FamilyGain("planning", first_pass=True)
+        self.assertEqual(world_gain((rose,)), WORLD_WEIGHT)
+        self.assertAlmostEqual(world_gain((rose, nearer, met)), WORLD_WEIGHT + 0.4 + FIRST_MEETING_GAIN)
+        self.assertAlmostEqual(gain(world_outcome(1, "exam", "IDLE", rose, nearer, met)),
+                               WORLD_WEIGHT + 0.4 + FIRST_MEETING_GAIN - IDLE_PENALTY)
+        self.assertAlmostEqual(world_gain((FamilyGain("codec", share_change=-0.3),)), -0.3, msg="a worse share is a loss")
+
+    def test_failures_and_idling_keep_their_cost(self) -> None:
+        rose = FamilyGain("codec", levels_risen=2)
+        for verdict in ("REVERTED", "FAILED"):
+            self.assertEqual(gain(world_outcome(1, "exam", verdict, rose)), -1.0)
+        self.assertEqual(gain(world_outcome(1, "improve", "IDLE")), -IDLE_PENALTY)
+        self.assertEqual(gain(world_outcome(1, "play", "IDLE")), 0.0)
+
+
 class SelectionTests(unittest.TestCase):
     def book(self, **loops: object) -> tuple[Project, LoopBook]:
         project = Project(self, loops=loops, world=WORLD_OFF) if loops else Project(self, world=WORLD_OFF)
@@ -50,7 +81,7 @@ class SelectionTests(unittest.TestCase):
         chosen = run(book, 150, {"improve": "BETTER"})
         self.assertGreater(chosen[75:].count("improve"), 50, chosen)
         shares = {row["name"]: row["share"] for row in book.status()}
-        self.assertEqual(max(shares, key=shares.get), "improve")  # type: ignore[arg-type]
+        self.assertEqual(max(shares, key=shares.get), "improve")
 
     def test_appetite_multiplies_yield(self) -> None:
         _, book = self.book(dormant_after=200)
@@ -130,6 +161,89 @@ class CreditTests(unittest.TestCase):
         book.record(outcome(2, "improve", "BETTER"))
         ledger = (project.paths.state / "loop_yield.jsonl").read_text(encoding="utf-8")
         self.assertIn('"loops": ["study"]', ledger)
+
+
+def credits(project: Project) -> list[tuple[str, float, str]]:
+    """Every credit line of the yield ledger as (loop, amount, why)."""
+    rows = [json.loads(line) for line in (project.paths.state / "loop_yield.jsonl").read_text(encoding="utf-8").splitlines()]
+    return [(name, row["amount"], row["why"]) for row in rows if row.get("event") == "credit" for name in row["loops"]]
+
+
+def own_gain(project: Project, wake: int) -> float:
+    """The gain the yield ledger booked for one wake's own loop."""
+    rows = [json.loads(line) for line in (project.paths.state / "loop_yield.jsonl").read_text(encoding="utf-8").splitlines()]
+    return next(row["gain"] for row in rows if row.get("wake") == wake and "gain" in row)
+
+
+class WorldCreditTests(unittest.TestCase):
+    """P-49: a World gain at an exam is split, per family, over the wakes that ran since that family's last exam."""
+
+    def setUp(self) -> None:
+        self.project = Project(self)
+        self.book = LoopBook(self.project.paths, self.project.current, random.Random(3))
+        self.book.choose(DRIVES, False, host=seed_host())
+
+    def test_an_exam_gain_is_shared_by_the_study_wake_and_the_exam_wake(self) -> None:
+        self.book.record(world_outcome(1, "study"))
+        self.book.record(world_outcome(2, "exam", "IDLE", FamilyGain("codec", levels_risen=1)))
+        self.assertEqual([(name, amount) for name, amount, _ in credits(self.project)], [("study", WORLD_WEIGHT / 2)])
+        self.assertEqual(own_gain(self.project, 2), WORLD_WEIGHT / 2 - IDLE_PENALTY)
+
+    def test_a_gain_is_paid_once_in_all(self) -> None:
+        self.book.record(world_outcome(1, "study"))
+        self.book.record(world_outcome(2, "improve"))
+        self.book.record(world_outcome(3, "exam", "NEUTRAL", FamilyGain("codec", levels_risen=1)))
+        paid = sum(amount for _, amount, _ in credits(self.project)) + own_gain(self.project, 3)
+        self.assertAlmostEqual(paid, WORLD_WEIGHT)
+
+    def test_an_exam_with_no_wake_before_it_keeps_the_whole_gain(self) -> None:
+        self.book.record(world_outcome(1, "exam", "NEUTRAL", FamilyGain("codec", levels_risen=1)))
+        self.assertEqual(credits(self.project), [])
+        self.assertEqual(own_gain(self.project, 1), WORLD_WEIGHT)
+
+    def test_each_family_pays_only_the_wakes_since_its_own_last_exam(self) -> None:
+        self.book.record(world_outcome(1, "study"))
+        self.book.record(world_outcome(2, "exam", "IDLE", FamilyGain("codec")))
+        self.book.record(world_outcome(3, "improve"))
+        self.book.record(world_outcome(4, "exam", "IDLE", FamilyGain("codec", levels_risen=1), FamilyGain("graph_search", levels_risen=1)))
+        paid = {(name, amount, "codec" in why) for name, amount, why in credits(self.project)}
+        self.assertEqual(paid, {("improve", WORLD_WEIGHT / 2, True), ("study", WORLD_WEIGHT / 3, False), ("improve", WORLD_WEIGHT / 3, False)})
+
+    def state_of(self, name: str) -> str:
+        return next(str(row["state"]) for row in self.book.status() if row["name"] == name)
+
+    def unpaid_exams(self, count: int, start: int = 1) -> int:
+        """count rounds of a study wake then an exam that pays nothing; returns the next wake number."""
+        for round_number in range(count):
+            self.book.record(world_outcome(start + 2 * round_number, "study"))
+            self.book.record(world_outcome(start + 2 * round_number + 1, "exam", "NEUTRAL", FamilyGain("codec")))
+        return start + 2 * count
+
+    def test_unpaid_wakes_between_exams_do_not_put_a_loop_to_sleep(self) -> None:
+        for number in range(1, 30):
+            self.book.record(world_outcome(number, "study"))
+        self.assertEqual(self.state_of("study"), "live", "its pay can only come at the next exam")
+
+    def test_a_loop_sleeps_after_exams_that_never_paid_it(self) -> None:
+        self.unpaid_exams(self.project.current().loops.dormant_after)
+        self.assertEqual(self.state_of("study"), "dormant")
+
+    def test_a_credit_wakes_a_sleeping_loop(self) -> None:
+        number = self.unpaid_exams(self.project.current().loops.dormant_after)
+        self.book.record(world_outcome(number, "study"))
+        self.book.record(world_outcome(number + 1, "exam", "NEUTRAL", FamilyGain("codec", levels_risen=1)))
+        self.assertEqual(self.state_of("study"), "live")
+
+    def test_the_free_pick_never_takes_the_exam(self) -> None:
+        for number in range(1, 6):
+            self.book.record(world_outcome(number, "exam", "NEUTRAL", FamilyGain(f"family_{number}", levels_risen=1)))
+        picks = [self.book.choose(DRIVES, False, host=seed_host()).name for _ in range(10)]
+        self.assertNotIn("exam", picks, "the exam keeps its timetable: its trigger, a force or the floor")
+
+    def test_a_loss_or_nothing_pays_no_one(self) -> None:
+        self.book.record(world_outcome(1, "study"))
+        self.book.record(world_outcome(2, "exam", "IDLE", FamilyGain("codec", share_change=-0.2), FamilyGain("graph_search")))
+        self.assertEqual(credits(self.project), [])
 
 
 class BodyLoopTests(unittest.TestCase):

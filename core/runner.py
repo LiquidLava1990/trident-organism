@@ -33,6 +33,8 @@ import dataclasses
 import json
 import logging
 import logging.handlers
+import os
+import shutil
 import threading
 import time
 import webbrowser
@@ -42,9 +44,9 @@ from typing import Protocol
 from core.alarms import CORTEX_DAMAGED, QUARANTINE, MindReach, evaluate_voids, open_alarms, quarantine_measure, update_alarm
 from core.cortex_host import PolicyHost
 from core.driver import Steering
-from core.errors import InstanceError, SandboxError, SeedError, SetupError, ShutdownRequested
+from core.errors import InstanceError, SandboxError, SeedError, SetupError, ShutdownRequested, SnapshotError
 from core.exams import WORLD_LOG
-from core.fence import load_fence
+from core.fence import BACKUPS_FOLDER, load_fence
 from core.install import (
     FullSandbox, PidFile, SandboxLimitSource, body_repo, doctor, make_sandbox, selftest_dict, setup, setup_problem, status,
 )
@@ -58,6 +60,7 @@ from core.selfapply import (
     wake_finished,
 )
 from core.settings import ModelSettings, Paths, Settings, apply_options, load_settings, read_options
+from core.snapshot import BodyRepo
 from core.speed import Pace, SpeedMeter, speed_log
 from core.tools import Fence, MeteredSandbox
 from core.vitals import SIZE_WALKS_FILE, VOIDED, WALKS, SizeLedger, core_working_set_mb
@@ -66,6 +69,11 @@ from core.wake import LiveStatus, Organism, finished_outcome, repair_world_recor
 log = logging.getLogger("organism.runner")
 
 RESTART_EXIT_CODE = 75
+BACKUPS_KEPT = 7
+BUNDLE_NAME = "body.bundle"
+# state files that restore the organism beside its body history; none holds a secret, one missing is skipped
+RESTORE_FILES = ("world.json", "drives.json", "loops.json", "registry.json", "score.json", "tuning.json",
+                 "check_times.json", "creature.json", "lineages.json")
 SETUP_EXIT_CODE = 2
 INSTANCE_EXIT_CODE = 3
 QUARANTINE_PAUSED = "paused: quarantine over its limit"
@@ -235,6 +243,7 @@ class Runner:
             done += 1
             self._watch_core_change()
             self._advance_core_changes()
+            self._back_up()
             if self._over_ram():
                 return RESTART_EXIT_CODE
             if max_wakes is None or done < max_wakes:
@@ -394,6 +403,17 @@ class Runner:
             return
         self.steering.after_wake(number, result, seconds)
 
+    def _back_up(self) -> None:
+        """The daily backup between wakes (daily_backup); a failure is logged and retried after the next wake."""
+        try:
+            written = daily_backup(self.paths, self.org.repo)
+        except (OSError, SnapshotError) as error:
+            log.error("the daily backup into %s/ failed (%s); retried after the next wake. Check the disk and "
+                      "state/body.git", BACKUPS_FOLDER, error)
+            return
+        if written is not None:
+            log.info("daily backup written to %s", written)
+
     def _over_ram(self) -> bool:
         used, limit = self._working_set_mb(), self.org.settings.ram.core_limit_mb
         log.info("core working set %.1f MB (limit %d MB)", used, limit)
@@ -407,6 +427,30 @@ class Runner:
         deadline = time.monotonic() + self.org.settings.wake.wake_interval_s
         while time.monotonic() < deadline and not self.shutdown_requested():
             self._sleep(min(self.org.settings.wake.pause_poll_s, max(0.0, deadline - time.monotonic())))
+
+
+def daily_backup(paths: Paths, repo: BodyRepo, day: str | None = None) -> Path | None:
+    """DESIGN.md 10b: backups/<day>/ with a bundle of every ref of state/body.git and RESTORE_FILES, newest
+    BACKUPS_KEPT days kept. None when the day has one. Raises OSError or SnapshotError, leaving nothing for the day."""
+    folder = paths.root / BACKUPS_FOLDER
+    target = folder / (day or time.strftime("%Y-%m-%d"))
+    if target.is_dir():
+        return None
+    partial = target.with_name(target.name + ".part")
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+    try:
+        repo.bundle(partial / BUNDLE_NAME)
+        for name in RESTORE_FILES:
+            if (paths.state / name).is_file():
+                shutil.copy2(paths.state / name, partial / name)
+        os.replace(partial, target)
+    finally:
+        shutil.rmtree(partial, ignore_errors=True)
+    days = sorted(path for path in folder.iterdir() if path.is_dir() and not path.name.endswith(".part"))
+    for old in days[:-BACKUPS_KEPT]:
+        shutil.rmtree(old)
+    return target
 
 
 # ---------------------------------------------------------------- commands

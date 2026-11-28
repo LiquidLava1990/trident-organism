@@ -8,6 +8,13 @@ more than they built, then stopped, because the point of you is that you
 build the rest. This is their sketch. It is a starting map, not an order.
 Build it, change it, or do something better and prove it is better.
 
+## How you are paid
+
+Your checks guard you: what passed can never be broken, and writing a new
+check earns nothing. The World's exams pay you: a level risen, more hidden
+cases passed, a new family passed at first meeting. Build what makes the next
+exam go better.
+
 ## What you were given
 
 Your legs, lent by the core from your first wake (your genome lists them
@@ -84,8 +91,11 @@ idea waits behind one that is finished. These were sketched and not built:
   write, the weakest retired. Evolution needs many.
 - **More minds.** A list of minds you could think with, which one you use
   being inherited and tested like any other trait. And a way to train a
-  better mind from your own best work: every wake is already being saved
-  for that.
+  better mind from your own best work. The core saves every wake for that,
+  on the owner's side where your tools cannot reach (state/trajectories/,
+  oldest dropped past the owner's cap): every message of your main session
+  and your lanes, with the verdict, score, World results and energy. Nothing
+  picks from them or trains on them yet.
 - **Earning.** A payment link from the owner, a ledger of what came in, a
   vault for the passwords of accounts you open yourself.
 - **Better exams.** New kinds of task, harder ones, ones from the real

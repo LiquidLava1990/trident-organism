@@ -15,6 +15,7 @@ MIN_SAMPLES = 10  # measured runs a budget move needs
 CUT_SHARE = 0.2  # share of runs that hit a limit at which the limit rises
 STEPS_FLOOR = 10  # step budgets never move below this many replies
 BUSY_CEILING = 1.0  # node load as a share of its busy ceiling at which the node counts as busy
+FULL_MARKS_STEP = 1.5  # every family of the last exam at full marks: exams come this many times as often
 
 
 def _p90(values: list) -> float:
@@ -116,17 +117,18 @@ def _interval_move(bounds: dict, recent: list, node_load, slowed: bool):
 
 
 def _exam_move(bounds: dict, recent: list):
-    """Exams sooner while levels move, later while flat, inside the option's own range."""
+    """Exams much sooner while every family passes at full marks, sooner while levels move, later while flat."""
     exams = [item for item in recent if item["loop"] == "exam" and item["before"] is not None and item["after"] is not None]
     if not exams:
         return None
     moving = int(exams[-1]["after"]) > int(exams[-1]["before"])
     current = bounds["value"]
-    value = int(max(bounds["low"], min(bounds["high"], current - 1 if moving else current + 1)))
-    if value == current:
-        return None
-    return {"option": "exam_every", "value": value,
-            "reason": "levels are moving: exams come sooner" if moving else "levels are flat: exams come later"}
+    if exams[-1].get("full"):
+        target, reason = min(current - 1, math.ceil(current / FULL_MARKS_STEP)), "every family passed at full marks: exams come much sooner"
+    else:
+        target, reason = (current - 1, "levels are moving: exams come sooner") if moving else (current + 1, "levels are flat: exams come later")
+    value = int(max(bounds["low"], min(bounds["high"], target)))
+    return None if value == current else {"option": "exam_every", "value": value, "reason": reason}
 
 
 def tune(given: dict) -> dict:

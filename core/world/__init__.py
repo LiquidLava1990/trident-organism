@@ -40,6 +40,7 @@ from core.world import (
     scheduling,
     spec_from_examples_and_text,
     stack_lang,
+    staged_build,
     state_machine,
     step_simulation,
     table_queries,
@@ -55,6 +56,7 @@ from core.world.engine import (
     InvalidSeedError,
     JsonValue,
     RunCases,
+    STAGES,
     TaskMismatchError,
     UnknownFamilyError,
     WorldError,
@@ -69,6 +71,8 @@ from core.world.engine import (
     hidden_inputs,
     render_statement,
     run_safely,
+    stage_of,
+    staged_seed,
     task_id_for,
 )
 
@@ -84,6 +88,8 @@ _REGISTRY: dict[str, FamilyDef[object]] = {
         constrained_writing, data_analysis, diagnosis, estimation_and_units, logic_grid, long_reading,
         negotiation_and_allocation, operate_program, planning, probability,
         spec_from_examples_and_text, word_maths,
+        # multi-sitting family (DESIGN.md section 9): reserved too
+        staged_build,
     )
 }
 _BUILT_IN = frozenset(_REGISTRY)
@@ -220,7 +226,7 @@ def verify(task: WorldTask, run_cases: RunCases, nonce: int) -> WorldVerdict:
 
 __all__ = [
     "FAMILY_KINDS", "FamilyRegistrationError", "GenerationError", "InvalidKindError", "InvalidLevelError",
-    "InvalidSeedError", "JsonValue", "RunCases", "TaskMismatchError", "UnknownFamilyError", "WorldError", "WorldTask",
-    "WorldVerdict", "families", "family_def", "generate", "hidden_cases", "register_family", "unregister_family",
-    "verify",
+    "InvalidSeedError", "JsonValue", "RunCases", "STAGES", "TaskMismatchError", "UnknownFamilyError", "WorldError", "WorldTask",
+    "WorldVerdict", "families", "family_def", "generate", "hidden_cases", "register_family", "stage_of", "staged_seed",
+    "unregister_family", "verify",
 ]

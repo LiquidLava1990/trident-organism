@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from core.confine import is_inside_body
-from core.settings import OPTION_SPECS, BudgetSettings, UrgeSettings
+from core.settings import OPTION_SPECS, REWARD_CHECKS, REWARD_WORLD, BudgetSettings, UrgeSettings
 
 AREAS = ("body", "self", "memory", "downloads")
 UNSNAPSHOTTED = ("downloads", "world", "inbox", "outbox", "tmp", "memory/store")
@@ -38,6 +38,7 @@ KEPT = "KEPT"
 REVERTED = "REVERTED"
 VOIDED = "VOIDED"  # a wake the model node disrupted, or the runner stopped in: the node's fault, never evidence (core.node_watch)
 BETTER = "BETTER"
+STAGNATION_SINCE = {REWARD_WORLD: "since an exam last paid you (checks earn nothing)", REWARD_CHECKS: "since the last BETTER verdict"}
 _name_set_lock = threading.Lock()
 log = logging.getLogger("organism.vitals")
 
@@ -477,6 +478,7 @@ class HistorySummary:
     energy_per_better: Energy | None = None
     recent_kinds: list[str] = field(default_factory=list)
     wakes: int = 0
+    reward: str = REWARD_WORLD  # the steer.reward rule stagnation was counted by (_paid)
 
 
 def _trailing(records: list[dict[str, object]], stop: Callable[[dict[str, object]], bool]) -> int:
@@ -488,6 +490,14 @@ def _trailing(records: list[dict[str, object]], stop: Callable[[dict[str, object
     return count
 
 
+def _paid(record: dict[str, object], reward: str) -> bool:
+    """Whether a history row ended stagnation: under steer.reward "world" the World measured a gain in that wake (its
+    world_gain), under "checks" it was labelled BETTER."""
+    if reward == REWARD_CHECKS:
+        return record.get("label") == BETTER
+    return _spent(record, "world_gain") > 0
+
+
 def _kept_since_exam(records: list[dict[str, object]]) -> int:
     since = _trailing(records, lambda record: record.get("urge") == "EXAM")
     return sum(record.get("verdict") == KEPT for record in records[len(records) - since:])
@@ -497,7 +507,8 @@ ENERGY_PARTS = ("model_calls", "lane_seconds", "tokens_out")  # the fields of En
 
 
 def _spent(record: dict[str, object], part: str) -> float:
-    """One part of a wake's energy from its journal record; 0 when the record is older than the field."""
+    """One number of a wake's journal record (a part of its energy, its World gain); 0 when the record is older than
+    the field."""
     value = record.get(part, 0)
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
@@ -508,12 +519,13 @@ def counted_rows(records: list[dict[str, object]]) -> list[dict[str, object]]:
     return [record for record in records if record.get("verdict") != VOIDED]
 
 
-def summarize_history(records: list[dict[str, object]], pain_window: int) -> HistorySummary:
-    """Pure summary of the wake history used by the vitals. Voided wakes count only toward the wake number."""
+def summarize_history(records: list[dict[str, object]], pain_window: int, reward: str) -> HistorySummary:
+    """Pure summary of the wake history used by the vitals. Voided wakes count only toward the wake number. reward is
+    the steer.reward rule stagnation counts by (_paid)."""
     wakes = int(records[-1].get("wake", len(records))) if records else 0  # type: ignore[call-overload]
     records = counted_rows(records)
     if not records:
-        return HistorySummary(wakes=wakes)
+        return HistorySummary(wakes=wakes, reward=reward)
     better = [record for record in records if record.get("label") == BETTER]
     total = {part: sum(_spent(record, part) for record in records) for part in ENERGY_PARTS}
     per_better = (Energy(round(total["model_calls"] / len(better)), round(total["lane_seconds"] / len(better), 1),
@@ -526,12 +538,13 @@ def summarize_history(records: list[dict[str, object]], pain_window: int) -> His
         last_verdict=str(last.get("verdict", "")),
         reverts_in_row=_trailing(records, lambda record: record.get("verdict") != REVERTED),
         reverts_recent=sum(record.get("verdict") == REVERTED for record in records[-pain_window:]),
-        stagnation=_trailing(records, lambda record: record.get("label") == BETTER),
+        stagnation=_trailing(records, lambda record: _paid(record, reward)),
         kept_since_exam=_kept_since_exam(records),
         last_energy=Energy(int(_spent(last, "model_calls")), _spent(last, "lane_seconds"), int(_spent(last, "tokens_out"))),
         energy_per_better=per_better,
         recent_kinds=kinds,
         wakes=wakes,
+        reward=reward,
     )
 
 
@@ -572,7 +585,7 @@ class Vitals:
             f"- pain: {len(self.failing_checks)} failing checks, {history.reverts_recent} reverts in the last wakes",
             f"- score: {self.score_passing}/{self.score_total} checks pass",
             f"- world_level: {world}",
-            f"- stagnation: {history.stagnation} wakes since the last BETTER verdict",
+            f"- stagnation: {history.stagnation} wakes {STAGNATION_SINCE.get(history.reward, STAGNATION_SINCE[REWARD_WORLD])}",
             f"- energy: last wake {history.last_energy.model_calls} calls, {history.last_energy.lane_seconds} lane-s; per BETTER wake: {better}",
             f"- size: {sizes}",
             *walk,

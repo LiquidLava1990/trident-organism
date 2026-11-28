@@ -79,6 +79,7 @@ from core.winproc import Remover, remove_raw
 log = logging.getLogger("organism.snapshot")
 
 GOOD_TAG = "last_good"
+STONE_TAG_PREFIX = "stone-"
 BRANCH = "main"
 NEVER_SNAPSHOT = tuple(f"/{folder}/" for folder in UNSNAPSHOTTED)
 EXCLUDE_PATHSPECS = tuple(f":(top,exclude,icase){folder}" for folder in UNSNAPSHOTTED)
@@ -1086,6 +1087,10 @@ class BodyRepo:
     def exists(self) -> bool:
         return (self._git_dir / "HEAD").is_file()
 
+    def bundle(self, target: Path) -> None:
+        """git bundle create --all into target. Raises SnapshotError."""
+        self._git("bundle", "create", str(target), "--all")
+
     def init(self) -> None:
         """Create the repository: identity 'organism', no signing, no hooks, core-owned ignore and attribute files."""
         self._git_dir.mkdir(parents=True, exist_ok=True)
@@ -1565,6 +1570,23 @@ class BodyRepo:
 
     def commit_count(self) -> int:
         return int(self._git("rev-list", "--count", "HEAD").strip())
+
+    def head(self) -> str:
+        return self._git("rev-parse", "HEAD").strip()
+
+    def good_commit(self) -> str:
+        return self._git("rev-parse", GOOD_TAG).strip()
+
+    def tag_stone(self, commit: str) -> None:
+        """Keep a commit alive past prune_history under a stone tag."""
+        self._git("tag", "--force", f"{STONE_TAG_PREFIX}{commit[:12]}", commit)
+
+    def drop_stone(self, commit: str) -> None:
+        self._git("tag", "--delete", f"{STONE_TAG_PREFIX}{commit[:12]}")
+
+    def point_good_at(self, commit: str) -> None:
+        """Move last_good to a kept commit; revert_to_good then makes it the body."""
+        self._git("tag", "--force", GOOD_TAG, commit)
 
     def prune_history(self, keep: int) -> bool:
         """Keep only the last `keep` commits reachable once the history passes keep plus a slack.

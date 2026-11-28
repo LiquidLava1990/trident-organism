@@ -10,3 +10,4 @@ __pycache__/
 .claude/
 deploy/host.local
 deploy/private_strings.local
+backups/

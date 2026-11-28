@@ -3,8 +3,10 @@
 WakeOutcome is built by core.wake after the referee judged and the wake settled.
 The loop book, the drives, the tuning judge and the Driver all read it.
 verdict is one of BETTER, NEUTRAL, IDLE, REVERTED, FAILED (a kept wake carries
-its label). The prediction grammar is the one the finish tool accepts: the core
-scores it itself from data the organism cannot write.
+its label). reward is the steer.reward rule in force and world what the exams
+graded in the wake moved, one FamilyGain per family (core.exams writes them,
+core.loops weighs them). The prediction grammar is the one the finish tool
+accepts: the core scores it itself from data the organism cannot write.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ PREDICTION_HELP = (
     "'level up' or 'level same' (your World level after an exam), or 'time 600' (seconds this wake takes)"
 )
 HIT_TOLERANCE = 0.2  # a numeric prediction within 20 percent counts as a hit
+ALMOST_BAND = (0.3, 0.8)  # a family's pass rate at its level here is almost mastered (the mastery drive, P-50)
 DRIVE_NAMES = ("hunger", "curiosity", "mastery", "boredom", "purpose")  # DESIGN.md 6d; loops name the drive they feed
 _DIRECTIONS = {
     "up": "up", "rises": "up", "rise": "up", "higher": "up", "improves": "up",
@@ -27,6 +30,17 @@ _PATTERN = re.compile(
     r"\b(score|level|time)\s+(?:will\s+)?(?:go\s+|be\s+)?(" + "|".join(_DIRECTIONS) + r"|\d+(?:\.\d+)?)\b",
     re.IGNORECASE,
 )
+
+
+@dataclass(frozen=True)
+class FamilyGain:
+    """What one graded exam result moved for its World family: the facts core.loops weighs into gain (P-49)."""
+
+    family: str
+    levels_risen: int = 0
+    share_change: float = 0.0  # how far the hidden cases passed share beat the best share at this level
+    first_pass: bool = False  # a reserved family passed at its first meeting
+    full_marks: bool = False  # every hidden case of the first run passed
 
 
 @dataclass(frozen=True)
@@ -50,6 +64,8 @@ class WakeOutcome:
     prediction: str
     prediction_hit: bool | None
     kinds: tuple[str, ...]
+    reward: str  # core.settings.REWARD_WORLD or REWARD_CHECKS: the rule this wake was judged and is paid by
+    world: tuple[FamilyGain, ...]  # what the exams graded in this wake moved, () when none was graded
 
     @property
     def kept(self) -> bool:

@@ -11,6 +11,7 @@ from org_cortex_helpers import seed_host
 from org_dynamics_helpers import Project, outcome
 
 from core.errors import OptionError
+from core.outcome import FamilyGain
 from core.settings import WorldSettings, read_options
 from core.tuning import Tuning
 
@@ -33,6 +34,17 @@ class FakePace:
 
     def call_budget_s(self) -> float:
         return self._call_budget
+
+
+class ExamCadenceTests(unittest.TestCase):
+    def test_an_exam_where_every_family_had_full_marks_is_marked_for_self_tuning(self) -> None:
+        project = Project(self)
+        tuning = Tuning(project.paths, project.current)
+        full, near = FamilyGain("codec", 2, full_marks=True), FamilyGain("graph_search", share_change=0.3)
+        tuning.judge(outcome(1, "exam", "IDLE", world=(full,)))
+        tuning.judge(outcome(2, "exam", "IDLE", world=(full, near)))
+        recent = json.loads((project.paths.state / "tuning.json").read_text(encoding="utf-8"))["recent"]
+        self.assertEqual([row["full"] for row in recent], [True, False])
 
 
 class TuneJudgeTests(unittest.TestCase):

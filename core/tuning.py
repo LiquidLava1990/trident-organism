@@ -185,7 +185,8 @@ class Tuning:
             data = self._load()
             data["wake"] = outcome.wake_number
             data["gains"] = [*data["gains"], value][-GAIN_WINDOW:]  # type: ignore[misc]
-            data["recent"] = [*data["recent"], {"loop": outcome.loop, "verdict": outcome.verdict, "gain": value,  # type: ignore[misc]
+            full = bool(outcome.world) and all(result.full_marks for result in outcome.world)
+            data["recent"] = [*data["recent"], {"loop": outcome.loop, "verdict": outcome.verdict, "gain": value, "full": full,  # type: ignore[misc]
                                                 "before": outcome.world_level_before, "after": outcome.world_level_after}][-GAIN_WINDOW:]
             window, waiting, lessons = self._settings().loops.tune_window, [], []
             for item in data["pending"]:  # type: ignore[union-attr]

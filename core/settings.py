@@ -398,6 +398,7 @@ class StorageSettings:
     quarantine_limit_bytes: int
     quarantine_limit_entries: int
     last_attempt_bytes: int  # the most of a reverted wake's work kept in tmp/last_attempt
+    trajectories_bytes: int  # owner only: the most all saved wake trajectories (state/trajectories/) may hold
 
 
 @dataclass(frozen=True)
@@ -459,7 +460,9 @@ class SteerSettings:
     driver_answer_chars: int
     driver_part_chars: int
     alarm_flat_wakes: int
+    stones: bool  # the archive of stepping stones and restarts from one (core.stones); owner-only
     rsi_epoch_wakes: int  # counted wakes per epoch of the core's RSI gauge (core.rsi_gauge): a definition, never tuned
+    reward: str  # what pays the organism (P-49): REWARD_WORLD, or REWARD_CHECKS, the old rule kept one release as the fallback
 
 
 @dataclass(frozen=True)
@@ -656,6 +659,8 @@ _URL = re.compile(r"^http://[A-Za-z0-9.\-]+(:\d{1,5})?/?$")
 _PORTS = re.compile(r"^(\d{1,5}(,\d{1,5})*)?$")
 _PATH_CHARS = re.compile(r'^[^\x00-\x1f"<>|?*]{0,260}$')
 MODEL_ID_CHARS = 200  # the longest model id an owner may name; ids look like qwen2.5-coder:32b or org/name
+REWARD_WORLD = "world"  # steer.reward: only the World's exams pay; checks are a floor that earns nothing (P-49)
+REWARD_CHECKS = "checks"  # steer.reward: the old rule, a new passing check makes a wake BETTER; dies after one release
 REASONING_OFF = "off"  # the reasoning effort that sends no chat_template_kwargs at all (core.llm)
 GB = 1_000_000_000
 MB = 1_000_000
@@ -799,7 +804,7 @@ OPTION_SPECS: dict[str, OptionSpec] = {
     "finish_refusals_max": _spec("Pace", "wake.finish_refusals_max", int, (0, 20), label="finish refusals per wake", meaning="Before finish goes through the core runs every check; while one that passed in the last good body fails, finish is refused, at most this many times per wake. 0 switches this off."),
     # Loops
     "exam_every": _spec("Loops", "urges.exam_every", int, (1, 100), label="kept wakes between exams", meaning="How many kept wakes pass before an EXAM wake."),
-    "explore_after": _spec("Loops", "urges.explore_after", int, (1, 100), label="stagnant wakes before EXPLORE", meaning="Wakes without a BETTER verdict before it tries a different kind of change."),
+    "explore_after": _spec("Loops", "urges.explore_after", int, (1, 100), label="stagnant wakes before EXPLORE", meaning="Wakes without a gain (an exam that paid under the world reward, a BETTER verdict under checks) before it tries a different kind of change."),
     "reverts_before_prune": _spec("Loops", "urges.reverts_before_prune", int, (1, 100), label="reverts before PRUNE", meaning="Reverted wakes in a row before it takes a small safe PRUNE wake."),
     "pain_window": _spec("Loops", "urges.pain_window", int, (1, 100), label="pain window (wakes)", meaning="How many recent wakes count when reverts are tallied as pain."),
     "world_enabled": _spec("Loops", "world.enabled", bool, None, label="World exams", meaning="Whether EXAM wakes use the World."),
@@ -843,6 +848,7 @@ OPTION_SPECS: dict[str, OptionSpec] = {
     "quarantine_limit_mb": _spec("Limits", "storage.quarantine_limit_bytes", int, (10, 1_000_000), label="stuck quarantine size (MB)", meaning="Past this much stuck in quarantine and graveyard, sandboxed code stops until the owner clears them.", scale=MB, restart=True),
     "quarantine_limit_entries": _spec("Limits", "storage.quarantine_limit_entries", int, (1, 100_000), label="stuck quarantine entries", meaning="Past this many stuck entries in quarantine and graveyard, sandboxed code stops until the owner clears them.", restart=True),
     "last_attempt_mb": _spec("Limits", "storage.last_attempt_bytes", int, (1, 10_000), label="rejected work kept (MB)", meaning="How much of a reverted wake's changed files is kept in tmp/last_attempt for the next wake; a file past it is skipped.", scale=MB),
+    "trajectories_gb": _spec("Limits", "storage.trajectories_bytes", int, (1, 1000), label="wake trajectories kept (GB)", meaning="Every wake's exchange is saved in state/trajectories/; past this the oldest go. Only the owner sets it.", scale=GB),
     # Voice
     "chat_max_steps": _spec("Voice", "chat.max_steps", int, (1, 100), label="chat steps", meaning="The most model replies one chat answer may use."),
     "chat_timeout_s": _spec("Voice", "chat.timeout_s", float, (10, 3600), label="chat time (s)", meaning="The longest one chat answer may take. A slow node gives it more: chat steps times the measured typical call."),
@@ -876,7 +882,9 @@ OPTION_SPECS.update({
     "driver_answer_chars": _spec("Limits", "steer.driver_answer_chars", int, (1000, 200000), label="largest Driver answer (chars)", meaning="A longer Driver answer is sent back to the Driver to shorten; the previous direction stays until one is used."),
     "driver_part_chars": _spec("Limits", "steer.driver_part_chars", int, (500, 100000), label="Driver view per part (chars)", meaning="How much of each part of the run (journal, loops, speed and the rest) the Driver is shown."),
     "alarm_flat_wakes": _spec("Limits", "steer.alarm_flat_wakes", int, (10, 10000), label="flat wakes before an alarm", meaning="An alarm opens when this many wakes pass with no BETTER wake and no World level rise."),
+    "reward": _spec("Loops", "steer.reward", str, (REWARD_WORLD, REWARD_CHECKS), label="what pays the organism", meaning=f"{REWARD_WORLD}: only World exams pay (a level risen, more hidden cases passed at a level, a first meeting passed); checks guard the body and earn nothing. {REWARD_CHECKS}: the old rule, a new passing check made a wake BETTER, kept one release as the fallback. Only the owner sets it."),
     "rsi_epoch_wakes": _spec("Loops", "steer.rsi_epoch_wakes", int, (2, 1000), label="wakes per RSI epoch", meaning="The core's improvement rate (gain per 100k tokens written) is counted per epoch of this many wakes, voided ones left out; RSI holds when it rises five epochs in a row. A definition: the Driver and the organism never set it."),
+    "stones": _spec("Limits", "steer.stones", bool, None, label="stepping stones", meaning="Whether the core archives kept bodies and may restart from one after a flat stretch. Owner-only."),
 })
 
 OPTION_SPECS.update({

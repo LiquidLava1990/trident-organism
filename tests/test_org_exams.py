@@ -22,10 +22,13 @@ from test_org_integrity_helpers import make_junction
 
 from core import exams as exams_module
 from core import world
-from core.exams import EXAMS_KEPT, FAMILIES_PER_EXAM, RELIABILITY_RUNS, RUN_MARGIN_S, START_PROBE, ExamBook, world_status
+from core.exams import (
+    EXAMS_KEPT, FAMILIES_PER_EXAM, RELIABILITY_RUNS, RUN_MARGIN_S, START_PROBE, TOP_LEVEL, ExamBook, world_status,
+)
 from core.lanes import ABSENT_SHARE, ABSENT_STEPS, mind_absent
 from core.llm import ModelNodeSilent
 from core.loops import EXAM
+from core.vitals import read_state, write_state
 from core.wake import repair_world_record, wake_once
 
 PROJECT = Path(__file__).resolve().parent.parent
@@ -102,22 +105,44 @@ class OpeningTests(ExamBookCase):
 
 
 class GradingTests(ExamBookCase):
-    def test_two_passes_in_a_row_raise_a_level_and_it_never_falls(self) -> None:
+    def sit_round(self, writer: object) -> None:
         self.settings = dataclasses.replace(self.settings, world=dataclasses.replace(self.settings.world, reserved_every=100))
+        for _ in range(len(world.families("practice")) // FAMILIES_PER_EXAM):
+            self.book.open_exam(1)
+            self.answer(writer)
+            self.book.grade_pending()
+
+    def test_full_marks_at_first_sight_rise_two_levels_and_a_fail_holds(self) -> None:
         families = world.families("practice")
-        target = families[0]
-        for _ in range(len(families) // FAMILIES_PER_EXAM * 2):
-            self.book.open_exam(1)
-            self.answer()
-            self.book.grade_pending()
-        self.assertEqual(self.book.levels()[target], 2)
+        self.sit_round(correct)
+        self.assertEqual(set(self.book.levels().values()), {3})
         self.assertTrue(all(judge for _, judge in self.sandbox.modes), "every solution ran in judge mode")
-        for _ in range(len(families) // FAMILIES_PER_EXAM):
-            self.book.open_exam(1)
-            self.answer(CRASH)
-            self.book.grade_pending()
-        self.assertEqual(self.book.levels()[target], 2, "a failure never lowers a level")
-        self.assertEqual(self.book.level_total(), 2 * len(families))
+        self.sit_round(CRASH)
+        self.assertEqual(self.book.level_total(), 3 * len(families), "a failure never lowers a level")
+
+    def test_a_pass_after_a_fail_at_a_level_keeps_two_in_a_row(self) -> None:
+        self.sit_round(CRASH)
+        self.sit_round(correct)
+        self.assertEqual(set(self.book.levels().values()), {1})
+        self.sit_round(correct)
+        self.assertEqual(set(self.book.levels().values()), {2})
+
+    def test_the_jump_stops_at_the_top_level(self) -> None:
+        self.sit_round(CRASH)
+        data = read_state(self.paths.state / exams_module.WORLD_STATE)
+        for row in data["families"].values():  # type: ignore[union-attr]
+            row.update(level=TOP_LEVEL - 1, attempts=0)  # type: ignore[union-attr]
+        write_state(self.paths.state / exams_module.WORLD_STATE, data)
+        self.sit_round(correct)
+        self.assertEqual(set(self.book.levels().values()), {TOP_LEVEL})
+        last = self.book.take_gains()[-len(world.families("practice")):]
+        self.assertTrue(all(result.levels_risen == 1 and result.full_marks for result in last))
+
+    def test_status_shows_each_family_against_the_almost_band(self) -> None:
+        self.sit_round(CRASH)
+        self.sit_round(correct)
+        row = next(iter(world_status(self.paths)["families"].values()))  # type: ignore[union-attr]
+        self.assertEqual((row["pass_rate"], row["last_share"], row["in_band"]), (0.5, 1.0, True))
 
     def test_a_crash_garbage_or_no_solution_is_a_clean_fail(self) -> None:
         for writer in (CRASH, GARBAGE, None):
@@ -137,11 +162,68 @@ class GradingTests(ExamBookCase):
 
     def test_pass_rates_per_family_feed_the_mastery_band(self) -> None:
         self.book.open_exam(1)
-        self.answer()
+        self.answer(CRASH)
         self.book.grade_pending()
         rates = self.book.pass_rates()
         self.assertEqual(len(rates), FAMILIES_PER_EXAM)
-        self.assertEqual(set(rates.values()), {1.0})
+        self.assertEqual(set(rates.values()), {0.0})
+
+
+class WorldGainTests(ExamBookCase):
+    """P-49: each graded result leaves what it moved for its family, taken once by the wake that pays it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.settings = dataclasses.replace(self.settings, world=dataclasses.replace(self.settings.world, reserved_every=100))
+        self.families = world.families("practice")
+
+    def sit_round(self, writer: object) -> None:
+        """One exam per FAMILIES_PER_EXAM practice families: every family once."""
+        for _ in range(len(self.families) // FAMILIES_PER_EXAM):
+            self.book.open_exam(1)
+            self.answer(writer)
+            self.book.grade_pending()
+
+    def test_a_better_share_at_the_same_level_is_paid_once(self) -> None:
+        self.sit_round(CRASH)
+        first = self.book.take_gains()
+        self.assertEqual({result.family for result in first}, set(self.families))
+        self.assertTrue(all(result.share_change == 0.0 and result.levels_risen == 0 for result in first),
+                        "a first exam at a level has nothing to compare with")
+        self.sit_round(correct)
+        nearer = self.book.take_gains()
+        self.assertTrue(all(result.share_change == 1.0 and result.levels_risen == 0 for result in nearer), nearer)
+        self.assertEqual(self.book.take_gains(), (), "taken once")
+
+    def test_a_share_gain_is_paid_only_above_the_best_at_that_level(self) -> None:
+        row: dict[str, object] = {}
+        paid = [exams_module._share_change(row, 4, share) for share in (0.5, 1.0, 0.5, 1.0)]
+        self.assertEqual(sum(paid), 0.5, "tanking one exam and acing the next is never paid twice")
+        self.assertEqual(exams_module._share_change(row, 5, 0.4), 0.0, "a new level starts its own best")
+
+    def test_a_level_rise_is_paid_and_each_exam_records_its_share(self) -> None:
+        self.sit_round(CRASH)
+        self.sit_round(correct)
+        self.sit_round(correct)
+        rose = self.book.take_gains()[-len(self.families):]
+        self.assertTrue(all(result.levels_risen == 1 and result.share_change == 0.0 for result in rose), rose)
+        self.assertTrue(all(result.full_marks for result in rose))
+        rows = [json.loads(line) for line in (self.paths.state / exams_module.WORLD_LOG).read_text(encoding="utf-8").splitlines()]
+        shares = [result["share"] for row in rows for result in row["results"]]
+        self.assertEqual(sorted(set(shares)), [0.0, 1.0])
+
+    def test_a_reserved_family_passed_at_its_first_meeting_is_paid(self) -> None:
+        self.settings = fast_settings(self.paths)
+        for _ in range(self.settings.world.reserved_every - 1):
+            self.book.open_exam(1)
+            self.book.grade_pending()
+        self.book.take_gains()
+        self.book.open_exam(2)
+        self.answer()
+        self.book.grade_pending()
+        met = self.book.take_gains()
+        self.assertEqual(len(met), FAMILIES_PER_EXAM)
+        self.assertTrue(all(result.first_pass and result.levels_risen == 0 for result in met), met)
 
 
 class StartProbeSandbox(FakeSandbox):
@@ -600,8 +682,7 @@ class ExamWakeTests(unittest.TestCase):
             self.assertNotIn(record.verdict, ("REVERTED", "FAILED"), record.reason)
             self.assertIn("passed", record.exam)
             levels.append((org.finished.world_level_before, org.finished.world_level_after))  # type: ignore[union-attr]
-        self.assertTrue(all(before == after for before, after in levels[:-1]), "one pass is not a level yet")
-        self.assertEqual(levels[-1][1], levels[-1][0] + FAMILIES_PER_EXAM, "the second pass in a row raises each family")
+        self.assertTrue(all(after == before + 2 * FAMILIES_PER_EXAM for before, after in levels), "full marks at first sight: +2 each")
         self.assertIn("## Your exam", org.client.last_messages[1]["content"])  # type: ignore[attr-defined]
         vitals = json.loads((org.paths.vitals_log).read_text(encoding="utf-8").splitlines()[-1])
         self.assertIsNotNone(vitals["world_level"])

@@ -92,7 +92,8 @@
     "walk_entry_cap": 200000,
     "quarantine_limit_bytes": 1000000000,
     "quarantine_limit_entries": 200,
-    "last_attempt_bytes": 20000000
+    "last_attempt_bytes": 20000000,
+    "trajectories_bytes": 5000000000
   },
   "chat": {
     "max_steps": 8,
@@ -129,7 +130,9 @@
     "driver_answer_chars": 20000,
     "driver_part_chars": 6000,
     "alarm_flat_wakes": 150,
-    "rsi_epoch_wakes": 10
+    "rsi_epoch_wakes": 10,
+    "stones": true,
+    "reward": "world"
   },
   "loops": {
     "max_live": 12,

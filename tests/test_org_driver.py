@@ -427,18 +427,26 @@ class SteeringTests(unittest.TestCase):
 
 class GainTests(unittest.TestCase):
     def outcome(self, verdict: str, before: int, after: int) -> WakeOutcome:
-        return WakeOutcome(4, "improve", "IMPROVE", verdict, "", before, after, None, None, 3, 10, 1.0, 2.0, 1, 8, (), "", None, ())
+        return WakeOutcome(4, "improve", "IMPROVE", verdict, "", before, after, None, None, 3, 10, 1.0, 2.0, 1, 8, (), "", None, (),
+                           "checks", ())
 
     def test_a_wake_outcome_is_scored_by_the_loop_book(self) -> None:
         from core.loops import gain
         for verdict in ("BETTER", "REVERTED", "NEUTRAL"):
-            self.assertEqual(wake_gain(self.outcome(verdict, 1, 2)), gain(self.outcome(verdict, 1, 2)))
+            self.assertEqual(wake_gain(self.outcome(verdict, 1, 2), "checks"), gain(self.outcome(verdict, 1, 2)))
 
-    def test_a_record_without_an_outcome_counts_checks_gained(self) -> None:
+    def test_a_record_without_an_outcome_counts_checks_gained_under_checks(self) -> None:
         class Record:
             verdict, score_before, score_after = "KEPT", "1/3", "3/3"
-        self.assertEqual(wake_gain(Record()), 2.0)
-        self.assertEqual(wake_gain(None), 0.0)
+        self.assertEqual(wake_gain(Record(), "checks"), 2.0)
+        self.assertEqual(wake_gain(None, "checks"), 0.0)
+
+    def test_a_record_without_an_outcome_counts_its_world_gain_under_world(self) -> None:
+        class Record:
+            verdict, score_before, score_after, world_gain = "KEPT", "1/3", "3/3", 1.5
+        self.assertEqual(wake_gain(Record(), "world"), 1.5)
+        Record.world_gain = 0.0
+        self.assertEqual(wake_gain(Record(), "world"), 0.0, "checks gained earn nothing under world")
 
     def test_the_organisms_own_books_are_used_and_a_broken_one_leaves_none(self) -> None:
         org = make_org(self, DriverClient())

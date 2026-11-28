@@ -24,7 +24,7 @@ core's rights, is wider and the same for every tool that takes a path or a URL
 and the owner's keys and tokens), the owner's application data where saved
 sign-ins live (user_data_folders, found at run time), the Windows system
 folders (system_folders, found at run time), the organism's own referee (the project's `core/`,
-`state/` and `cortex/`, and its dashboard: any loopback or own address on the dashboard port)
+`state/`, `cortex/` and `backups/`, and its dashboard: any loopback or own address on the dashboard port)
 and the forbidden hosts. Everything else on this computer and the internet is
 open to them; local addresses follow the owner's lan switch.
 
@@ -58,7 +58,8 @@ USER_DATA_VARIABLES = ("APPDATA", "LOCALAPPDATA")
 LOCAL_LOW = "LocalLow"  # beside Local; Windows names it in no environment variable
 DRIVE_TOP_SYSTEM_ENTRIES = ("Recovery", "Boot", "System Volume Information", "$Recycle.Bin", "pagefile.sys", "hiberfil.sys")
 CORTEX_FOLDER = "cortex"  # the cortex tree (P-41): policy code run only in its own containers (core.sandbox)
-REFEREE_FOLDERS = ("core", "state", CORTEX_FOLDER)  # the organism's own referee inside the project folder
+BACKUPS_FOLDER = "backups"  # the daily backups of the organism (core.runner.daily_backup): host only
+REFEREE_FOLDERS = ("core", "state", CORTEX_FOLDER, BACKUPS_FOLDER)  # the organism's own referee and its backups, in the project folder
 _DEVICE_PREFIXES = ("\\\\?\\UNC\\", "\\\\.\\UNC\\", "\\??\\UNC\\", "\\\\?\\", "\\\\.\\", "\\??\\")  # upper case, UNC forms first
 _DRIVE_PATH = re.compile(r"[A-Za-z]:\\")
 _SHORT_NAME = re.compile(r"~\d")  # an 8.3 short name component, like PROGRA~1
@@ -246,7 +247,7 @@ class Fence:
 
     def wall_problem(self, path: Path | str) -> str | None:
         """Why no lent tool may touch path, or None: the one wall of the lent tools, on the path as written and
-        with its links resolved. Closed: the organism's own referee (the project's core/, state/ and cortex/), the Windows
+        with its links resolved. Closed: the organism's own referee (the project's core/, state/, cortex/ and backups/), the Windows
         system folders, the owner's application data (saved sign-ins) and the fence (the Trident folders, the
         owner's keys and tokens). The rest of the project folder stays open wherever it lies. A spelling that can
         name a folder without its drive letter is refused as written (spelling_problem)."""

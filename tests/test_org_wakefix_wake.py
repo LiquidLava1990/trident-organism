@@ -61,8 +61,8 @@ class LanesEndWithTheWakeTests(unittest.TestCase):
         body = runner.paths.body
         real_judge = wake_module._judge_changes
 
-        def judge_then_straggler(org: object, before: object) -> object:
-            judged = real_judge(org, before)  # type: ignore[arg-type]
+        def judge_then_straggler(org: object, before: object, *rest: object) -> object:
+            judged = real_judge(org, before, *rest)  # type: ignore[arg-type]
             (body / "self" / "late.txt").write_text("unjudged", encoding="utf-8")
             return judged
 

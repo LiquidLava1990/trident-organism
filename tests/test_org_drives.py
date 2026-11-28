@@ -11,6 +11,7 @@ from org_dynamics_helpers import Project, outcome
 
 from core.drives import STARTER_QUESTIONS, DriveBook, parse_genes
 from core.errors import ToolRefused
+from core.outcome import FamilyGain
 from core.ratings import DOWN, UP, record_rating
 
 LESSON = ("memory/lessons.md",)
@@ -171,6 +172,16 @@ class OtherDriveTests(DriveTestBase):
         self.assertAlmostEqual(self.level("mastery"), start + self.rates.mastery_rate, places=3)
         self.book.observe(outcome(3, "improve", "BETTER", score_after=2), pass_shares=(0.5,))
         self.assertEqual(self.level("mastery"), 0.0)
+
+    def test_under_world_mastery_falls_on_a_world_gain_and_never_on_checks(self) -> None:
+        start = self.level("mastery")
+        self.book.observe(outcome(1, "improve", "BETTER", score_after=2, reward="world"), pass_shares=(0.5,))
+        self.assertAlmostEqual(self.level("mastery"), start + self.rates.mastery_rate, places=3)
+        nearer = FamilyGain("codec", share_change=0.3)
+        self.book.observe(outcome(2, "exam", "IDLE", reward="world", world=(nearer,)), pass_shares=(0.5,))
+        self.assertEqual(self.level("mastery"), 0.0)
+        mastery = next(row for row in self.book.status() if row["name"] == "mastery")
+        self.assertIn("the World paid", str(mastery["last_fed_by"]))
 
     def test_mastery_reads_each_family_band_not_the_average(self) -> None:
         """Families at 1.0 and 0.0 average to 0.5, inside the band, yet none is almost mastered: no rise. One family

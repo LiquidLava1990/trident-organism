@@ -22,7 +22,7 @@ from core.world.engine import FamilyDef, JsonValue, build_spec, canonical, examp
 world = support.world
 TOP_LEVEL = 30
 STRUCTURE_SEEDS = range(4)
-RESERVED = {"program_repair", "rule_induction", "scheduling", *BREADTH}
+RESERVED = {"program_repair", "rule_induction", "scheduling", "staged_build", *BREADTH}
 
 
 def _count(items: object) -> int:
@@ -47,6 +47,7 @@ STRUCTURE: dict[str, Callable[[object], int]] = {
     "record_parsing": lambda s: _count(s.features) + _count(s.fields),  # type: ignore[attr-defined]
     "rule_induction": lambda s: _count(s.steps),  # type: ignore[attr-defined]
     "scheduling": lambda s: _count(s.features) + s.edges,  # type: ignore[attr-defined]
+    "staged_build": lambda s: _count(s.rules),  # type: ignore[attr-defined]
     "stack_lang": lambda s: _count(s.names) + s.nesting,  # type: ignore[attr-defined]
     "state_machine": lambda s: (_count(s.states) + _count(s.events) + _count(s.variables)  # type: ignore[attr-defined]
                                 + sum(1 for r in s.rules if r.state == "") + (1 if s.timeout else 0)),  # type: ignore[attr-defined]

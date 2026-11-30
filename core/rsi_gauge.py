@@ -115,8 +115,17 @@ class Gauge:
             "latest_rate": _rounded(shown[-1].rate) if shown else None,
             "current_rate": _rounded(self.current.rate) if self.current else None,
             "current_wakes": self.current.wakes if self.current else 0, "rising": self.rising(), "not_risen": self.not_risen(),
-            "caption": self.trend(),
+            "caption": f"{self.epochs_text()}{self.trend()}",
         }
+
+    def epochs_text(self) -> str:
+        """The dashboard tile's list: the whole epochs shown, oldest first, and the current one; "" before any epoch."""
+        if not self.closed:
+            return ""
+        rates = ", ".join(_rate_text(epoch.rate) for epoch in self.closed[-EPOCHS_SHOWN:])
+        current = self.current
+        now = f"; now {_rate_text(current.rate)} ({current.wakes} of {self.epoch_wakes} wakes)" if current and current.wakes else ""
+        return f"Epochs oldest first: {rates}{now}. "
 
 
 def _streak(rates: list[float | None], rose: Callable[[float, float], bool], unmeasured: bool = False) -> int:

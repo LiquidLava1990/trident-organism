@@ -127,6 +127,12 @@ class RewardEraTests(GaugeTestCase):
         anchor = json.loads((self.paths.state / ANCHOR_FILE).read_text(encoding="utf-8"))["wake"]
         self.assertEqual(anchor, 6)
 
+    def test_the_dashboard_caption_lists_the_epochs_then_the_trend(self) -> None:
+        self.old_then_world()
+        caption = str(measure(self.paths, self.settings).as_dict()["caption"])
+        self.assertTrue(caption.startswith("Epochs oldest first: 1.00, 2.00; now 1.00 (1 of 2 wakes). Rising 1 epoch"), caption)
+        self.assertIsNone(DASHES.search(caption))
+
     def test_under_the_checks_rule_every_wake_is_still_counted(self) -> None:
         self.settings = fast_settings(self.paths, steer={"rsi_epoch_wakes": 2, "reward": "checks"})
         self.old_then_world()

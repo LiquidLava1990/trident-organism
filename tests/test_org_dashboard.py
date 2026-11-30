@@ -195,6 +195,17 @@ class DashboardHttpTests(DashboardCase):
         self.assertIn("1 to 64", data)
         self.assertEqual(self.request("POST", "/api/options", {"max_lanes": 4})[0], 200)
 
+    def test_an_owner_option_write_or_reset_is_logged_for_the_rsi_gauge(self) -> None:
+        """P-57 F11: the RSI gauge flags the epoch an owner change falls in; a refused write changes nothing."""
+        from core.owner_changes import owner_changes
+        self.request("POST", "/api/options", {"max_lanes": 99})
+        self.assertEqual(owner_changes(self.org.paths, 5_000_000), [])
+        self.request("POST", "/api/options", {"max_lanes": 4})
+        self.request("POST", "/api/options", {"max_lanes": 4})
+        self.request("POST", "/api/options/reset", {"name": "max_lanes"})
+        self.assertEqual([what for _, what in owner_changes(self.org.paths, 5_000_000)],
+                         ["options set: max_lanes", "option reset: max_lanes"])
+
     def test_shutdown_needs_confirmation(self) -> None:
         self.assertEqual(self.request("POST", "/api/shutdown", {})[0], 400)
         self.assertFalse(self.org.paths.shutdown_flag.exists())

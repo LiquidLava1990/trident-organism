@@ -62,7 +62,8 @@
   },
   "world": {
     "enabled": true,
-    "reserved_every": 4
+    "reserved_every": 4,
+    "novelty_supply": "dialects"
   },
   "tools": {
     "write_cap_bytes": 204800,
@@ -142,7 +143,9 @@
     "yield_decay": 0.9,
     "stagnant_spread": 0.5,
     "tune_window": 5,
-    "selftune_every": 10
+    "selftune_every": 10,
+    "selftune_interval_max_s": 600,
+    "selftune_exam_every_max": 10
   },
   "drives": {
     "hunger_rate": 0.08,

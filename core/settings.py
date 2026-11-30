@@ -202,6 +202,11 @@ class Paths:
         return self._state("seeds_read.json")
 
     @property
+    def intake(self) -> Path:
+        """What the pores brought in from outside (core.pores.record_intake): a name set the organism cannot write."""
+        return self._state("intake.json")
+
+    @property
     def status_file(self) -> Path:
         return self._state("status.json")
 
@@ -356,10 +361,15 @@ class UrgeSettings:
     pain_window: int
 
 
+NOVELTY_DIALECTS = "dialects"  # world.novelty_supply: novelty sittings set never-met families, then dialect items (P-57)
+NOVELTY_RESERVED = "reserved"  # world.novelty_supply: the old rule, novelty sittings draw reserved families only
+
+
 @dataclass(frozen=True)
 class WorldSettings:
     enabled: bool
     reserved_every: int
+    novelty_supply: str = NOVELTY_DIALECTS  # or NOVELTY_RESERVED, the old rule kept as the fallback (P-57 strangler flag)
 
 
 @dataclass(frozen=True)
@@ -477,6 +487,8 @@ class LoopSettings:
     stagnant_spread: float
     tune_window: int
     selftune_every: int
+    selftune_interval_max_s: float  # the most self-tuning may move wake_interval_s to (P-57 F1): the owner's backstop
+    selftune_exam_every_max: int  # the most self-tuning may move exam_every to (P-57 F1)
 
 
 @dataclass(frozen=True)
@@ -809,6 +821,7 @@ OPTION_SPECS: dict[str, OptionSpec] = {
     "pain_window": _spec("Loops", "urges.pain_window", int, (1, 100), label="pain window (wakes)", meaning="How many recent wakes count when reverts are tallied as pain."),
     "world_enabled": _spec("Loops", "world.enabled", bool, None, label="World exams", meaning="Whether EXAM wakes use the World."),
     "world_reserved_every": _spec("Loops", "world.reserved_every", int, (2, 100), label="exams between novelty exams", meaning="Every this many exams the tasks come from families the organism has never practised: the novelty gauge."),
+    "world_novelty_supply": _spec("Loops", "world.novelty_supply", str, (NOVELTY_DIALECTS, NOVELTY_RESERVED), label="what novelty exams set", meaning=f"{NOVELTY_DIALECTS}: never-met families first, then dialects of practice families (a manual with a hidden set of its rules ignored, shown only by the examples), each set once, so novelty never runs out. {NOVELTY_RESERVED}: the old rule, reserved families only, kept as the fallback."),
     # Context
     "main_compact_tokens": _spec("Context", "wake.main_compact_tokens", int, (16000, 480000), label="main compaction tokens", meaning="The main wake summarizes its history past this many prompt tokens."),
     "lane_compact_tokens": _spec("Context", "lanes.lane_compact_tokens", int, (16000, 480000), label="lane compaction tokens", meaning="A lane summarizes its history past this many prompt tokens."),
@@ -904,6 +917,8 @@ OPTION_SPECS.update({
     "loops_stagnant_spread": _spec("Loops", "loops.stagnant_spread", float, (0, 1), label="spread when stagnant", meaning="While nothing improves, the share of loop wakes given to the most neglected loop."),
     "tune_window": _spec("Loops", "loops.tune_window", int, (2, 100), label="tune judged over (wakes)", meaning="A tune is judged by the yield of this many wakes after it and undone when yield fell."),
     "selftune_every": _spec("Loops", "loops.selftune_every", int, (1, 1000), label="self-tuning every (wakes)", meaning="How often the core moves wake interval, exam cadence, steps and time from what it measured."),
+    "selftune_interval_max_s": _spec("Limits", "loops.selftune_interval_max_s", float, (10, 86400), label="self-tuned rest at most (s)", meaning="Self-tuning never moves the seconds between wakes above this, and brings a value above it back down. The organism and the Driver may still set more with tune."),
+    "selftune_exam_every_max": _spec("Limits", "loops.selftune_exam_every_max", int, (1, 100), label="self-tuned exam gap at most (wakes)", meaning="Self-tuning never moves the kept wakes between exams above this, and brings a value above it back down: exams are the only thing that pays."),
     # Drives and curiosity (DESIGN.md 6d); the five rates are the genes a body's self/genes.json may set
     "hunger_rate": _spec("Drives", "drives.hunger_rate", float, (0.01, 0.5), label="hunger rise", meaning="How much hunger grows each wake that takes nothing in from outside."),
     "curiosity_rate": _spec("Drives", "drives.curiosity_rate", float, (0.01, 0.5), label="curiosity rise", meaning="How much curiosity grows each wake with open questions, three times this after a missed prediction."),

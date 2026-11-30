@@ -46,6 +46,7 @@ from core.rsi_gauge import measure
 from core.selfapply_view import selfapply_status
 from core.errors import ConfigError, ModelRequestError, OptionError
 from core.fence import FENCE_FILE
+from core.owner_changes import note_owner_change
 from core.owner_key import OWNER_ROUTE, PageWatch, holds_key, load_owner_key, owner_cookie, redeem_ticket
 from core.settings import (
     DASHBOARD_HOSTS, GB, MB, OPTION_GROUPS, OPTION_SPECS, READ_ONLY_GROUPS, OptionSpec, Settings, current_options, is_loopback_host,
@@ -742,21 +743,30 @@ def _objective(board: Dashboard, body: dict[str, object]) -> tuple[int, dict[str
 
 
 def _options(board: Dashboard, body: dict[str, object]) -> tuple[int, dict[str, object]]:
-    try:
-        merged = write_options(board.org.paths.options, body, config_defaults(board.org))
-    except OptionError as error:
-        return HTTPStatus.BAD_REQUEST, {"error": str(error)}
-    log.info("options changed from the dashboard: %s", merged)
-    return HTTPStatus.OK, {"options": merged, "note": "saved: each applies from the next wake, or at the next start where marked"}
+    def write() -> dict[str, object]:
+        return write_options(board.org.paths.options, body, config_defaults(board.org))
+    return _owner_options(board, "options set", write, "saved: each applies from the next wake, or at the next start where marked")
 
 
 def _reset_option(board: Dashboard, body: dict[str, object]) -> tuple[int, dict[str, object]]:
+    def write() -> dict[str, object]:
+        return reset_option(board.org.paths.options, str(body.get("name", "")), config_defaults(board.org))
+    return _owner_options(board, "option reset", write, "back to the config.json default from the next wake")
+
+
+def _owner_options(board: Dashboard, how: str, write: Callable[[], dict[str, object]], note: str) -> tuple[int, dict[str, object]]:
+    """Store the owner's options by write (a refused value is a 400), log them, and log the names whose stored value
+    changed as an owner change (core.owner_changes), so the RSI gauge flags the epoch."""
+    before = read_options(board.org.paths.options)
     try:
-        remaining = reset_option(board.org.paths.options, str(body.get("name", "")), config_defaults(board.org))
+        after = write()
     except OptionError as error:
         return HTTPStatus.BAD_REQUEST, {"error": str(error)}
-    log.info("option %s reset to its default from the dashboard", body.get("name"))
-    return HTTPStatus.OK, {"options": remaining, "note": "back to the config.json default from the next wake"}
+    log.info("%s from the dashboard: %s", how, after)
+    changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+    if changed:
+        note_owner_change(board.org.paths, board.org.settings.storage.jsonl_max_bytes, f"{how}: {', '.join(changed)}")
+    return HTTPStatus.OK, {"options": after, "note": note}
 
 
 def _membrane(board: Dashboard, body: dict[str, object]) -> tuple[int, dict[str, object]]:

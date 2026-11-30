@@ -53,6 +53,7 @@ from core.install import (
 from core.lanes import FLIGHT_FILE, FlightRecorder, LanePool
 from core.llm import ModelClient, OpenAIChatClient
 from core.node_watch import RESTARTED, WAITING_FOR_NODE, await_node
+from core.owner_changes import note_core_code
 from core.owner_key import TICKET_LIFETIME_S, PageWait, issue_ticket, owner_url, page_already_open
 from core.referee import Journal, JsonlLog, Referee, RefereeTimes, WakeRecord
 from core.selfapply import (
@@ -219,6 +220,7 @@ class Runner:
         """Wake until max_wakes, SHUTDOWN, or the RAM limit. Returns the process exit code. However it ends, a core
         change suite child it started ends with it (core.selfapply.end_suites)."""
         self._repair_at_start()
+        self._note_core_code()
         try:
             return self._wakes(max_wakes)
         finally:
@@ -260,6 +262,15 @@ class Runner:
                 repair(self.org)
             except Exception:  # never a reason not to run
                 log.exception("%s could not be repaired at start; it is tried again at the next start", what)
+
+    def _note_core_code(self) -> None:
+        """Once per start: a core code that differs from the last start's is an owner change the RSI gauge flags
+        (core.owner_changes). A failure is logged and the run goes on: the next start compares again."""
+        try:
+            if note_core_code(self.paths, self.org.settings.storage.jsonl_max_bytes):
+                log.info("the core code changed since the last start: the RSI gauge flags the epoch it falls in")
+        except Exception:  # information for the gauge only: never a reason not to run
+            log.exception("the core code could not be compared with the last start's; the next start compares again")
 
     def _held(self) -> bool:
         """Whether the owner's pause (the dashboard's STOP) or a held quarantine keeps the next wake from starting:

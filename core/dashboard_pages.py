@@ -1428,9 +1428,12 @@ function familyTile(name, family) {
 
 function worldGauges(world) {
   const novelty = world.novelty || {};
+  const dialects = world.dialects || {};
   const reliability = world.reliability || {};
+  const left = isNumber(dialects.supply_left) ? ' ' + plural(dialects.supply_left, 'dialect item', 'dialect items') + ' left to set.' : '';
   return [
-    el('p', gaugeSentence('Novelty', novelty.first_meeting_pass_rate, novelty.meetings, 'first meeting', 'first meetings'), 'sentence'),
+    el('p', gaugeSentence('Novelty, new kinds', novelty.first_meeting_pass_rate, novelty.meetings, 'first meeting', 'first meetings'), 'sentence'),
+    el('p', gaugeSentence('Novelty, dialects (last 30)', dialects.first_meeting_pass_rate, dialects.meetings, 'dialect met', 'dialects met') + left, 'sentence'),
     el('p', gaugeSentence('Reliability', reliability.pass_rate, reliability.runs, 'repeated run', 'repeated runs'), 'sentence'),
     el('p', breadthSentence(world.breadth || {}), 'sentence'),
     el('p', horizonSentence(world.horizon || {}), 'sentence'),
@@ -1444,8 +1447,9 @@ function breadthSentence(breadth) {
 }
 
 function horizonSentence(horizon) {
-  if (!isNumber(horizon.staged_wakes)) return 'Horizon: ' + NOT_MEASURED + ', no staged build finished so far.';
-  return 'Horizon: the longest staged build finished took ' + plural(horizon.staged_wakes, 'wake', 'wakes') + '.';
+  if (!isNumber(horizon.staged_parts)) return 'Horizon: ' + NOT_MEASURED + ', no staged build finished so far.';
+  const wakes = isNumber(horizon.staged_wakes) ? ' (the longest took ' + plural(horizon.staged_wakes, 'wake', 'wakes') + ')' : '';
+  return 'Horizon: the longest staged build finished held ' + plural(horizon.staged_parts, 'part', 'parts') + wakes + '.';
 }
 
 function gaugeSentence(name, rate, count, one, many) {

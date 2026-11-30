@@ -15,7 +15,7 @@ import random
 import string
 from dataclasses import dataclass, field
 
-from core.world.engine import FamilyDef, JsonValue, show
+from core.world.engine import PROBED_TO, FamilyDef, JsonValue, show
 
 REC_SEPS = ("\n", ";", "~")
 FIELD_SEPS = (",", "|", "\t", "^", "/")
@@ -446,4 +446,5 @@ FAMILY: FamilyDef[ParseSpec] = FamilyDef(
     make_input=make_input,
     reference=reference,
     difficulty=difficulty,
+    top_level=PROBED_TO,  # proven: structure rises every 3 levels and the reference stays far inside the time limit
 )

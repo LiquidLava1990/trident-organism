@@ -28,7 +28,15 @@ INVALID = "invalid output"
 ERROR = "error"
 TIMEOUT = "timeout"
 _MAX_RESAMPLE = 200
-STAGES = 3  # sittings of a staged family: its seed is base * STAGES + (part - 1)
+STAGES = 3  # the parts of a staged chain at levels 1 to 3, and of every chain seeded the old way (staged_seed)
+STAGES_MAX = 64  # the most parts a chain has (stages_for), and the radix of a staged seed's part and part count
+STAGED_SEEDS_FROM = 2 ** 40  # a staged seed under this is the old encoding, base * STAGES + (part - 1): always STAGES parts
+PROVEN_TOP = 30  # the top level of a family that proves no higher one: every family is proven to here (FAMILIES.md)
+PROBED_TO = 120  # the highest level P-56 probed: a family that held all the way there has it as its top
+BASELINE_ANSWERS = 3  # the commonest expected answers constant_baseline tries as constant solvers
+# Generic constants constant_baseline tries too, one per answer type, for checks that accept answers no case expects.
+# A family's own error result is an expected answer wherever it occurs, so the commonest answers cover it.
+GENERIC_ANSWERS: tuple[JsonValue, ...] = ([], "", 0, None, {}, False)
 
 
 class WorldError(SeedError):
@@ -75,10 +83,14 @@ class WorldTask:
 
 @dataclass(frozen=True)
 class WorldVerdict:
+    """One grading. baseline is the most of these cases one constant answer passes (constant_baseline): only cases
+    passed above it show skill (paid_share)."""
+
     passed: bool
     cases_total: int
     cases_passed: int
     feedback: str
+    baseline: int = 0
 
 
 def _default_examples(level: int) -> int:
@@ -100,6 +112,8 @@ class FamilyDef[S]:
     `witnesses`, when set, returns inputs that every hidden case set must contain
     (drawn fresh from the per-nonce rng), so a planted fault is always caught.
     `reserved` families appear only in the novelty yardstick, never in practice.
+    `top_level` is the highest level proven for the family (core/world/FAMILIES.md): structure still grows there and
+    the reference solves every hidden case well inside the time limit. Exams never raise a family past it.
     """
 
     name: str
@@ -116,7 +130,8 @@ class FamilyDef[S]:
     extend_examples: Callable[[S, list[JsonValue]], list[JsonValue]] | None = None
     witnesses: Callable[[S, random.Random], list[JsonValue]] | None = None
     reserved: bool = False
-    with_part: Callable[[S, int], S] | None = None  # a staged family: the spec as stated at part 1..STAGES
+    with_part: Callable[[S, int, int], S] | None = None  # a staged family: the spec as stated at a part of a chain of so many parts
+    top_level: int = PROVEN_TOP
 
 
 def rng_for(*parts: object) -> random.Random:
@@ -153,22 +168,44 @@ def check_seed(seed: object) -> int:
     return seed
 
 
+def stages_for(level: int) -> int:
+    """The parts of a staged chain started at level (P-57 F9): STAGES, one more every 3 levels, at most STAGES_MAX."""
+    return min(STAGES_MAX, STAGES + (level - 1) // 3)
+
+
+def staged_seed(base: int, part: int, stages: int | None = None) -> int:
+    """The seed of `part` in the chain of `stages` parts that starts from `base`: every part shares the base spec.
+    stages None is the old encoding (STAGES parts), kept for chains and exams opened before parts grew."""
+    if stages is None:
+        return base * STAGES + part - 1
+    return STAGED_SEEDS_FROM + (base * STAGES_MAX + stages - 1) * STAGES_MAX + part - 1
+
+
+def staged_parts(seed: int) -> tuple[int, int, int]:
+    """(base, parts in the chain, this part) of a staged family's seed, in either encoding."""
+    if seed < STAGED_SEEDS_FROM:
+        return seed // STAGES, STAGES, seed % STAGES + 1
+    rest = seed - STAGED_SEEDS_FROM
+    return rest // STAGES_MAX ** 2, rest // STAGES_MAX % STAGES_MAX + 1, rest % STAGES_MAX + 1
+
+
 def stage_of(seed: int) -> int:
-    """The part (1 to STAGES) a staged family's seed stands for."""
-    return seed % STAGES + 1
+    """The part (1 to its chain's parts) a staged family's seed stands for."""
+    return staged_parts(seed)[2]
 
 
-def staged_seed(base: int, part: int) -> int:
-    """The seed of `part` in the chain that starts from `base`: every part shares the base spec."""
-    return base * STAGES + part - 1
+def stages_of(seed: int) -> int:
+    """How many parts the chain of a staged family's seed has."""
+    return staged_parts(seed)[1]
 
 
 @lru_cache(maxsize=256)
 def _cached_spec(family: FamilyDef[object], level: int, seed: int) -> object:
     if family.with_part is None:
         return family.build_spec(rng_for(family.name, level, seed, "spec"), level)
-    spec = family.build_spec(rng_for(family.name, level, seed // STAGES, "spec"), level)
-    return family.with_part(spec, stage_of(seed))
+    base, stages, part = staged_parts(seed)
+    spec = family.build_spec(rng_for(family.name, level, base, "spec"), level)
+    return family.with_part(spec, part, stages)
 
 
 def build_spec[S](family: FamilyDef[S], level: int, seed: int) -> S:
@@ -247,9 +284,17 @@ def task_id_for(family: str, level: int, seed: int) -> str:
 
 def render_statement[S](family: FamilyDef[S], spec: S, level: int, seed: int) -> str:
     examples = example_inputs(family, spec, level, seed)
+    return statement_text(family, spec, answered=spec, level=level, task_id=task_id_for(family.name, level, seed), examples=examples)
+
+
+def statement_text[S](
+    family: FamilyDef[S], stated: S, *, answered: S, level: int, task_id: str, examples: list[JsonValue], note: str = ""
+) -> str:
+    """A task statement: the manual of the `stated` spec, then `note` (a dialect's line, "" for none), then worked
+    examples whose outputs the `answered` spec gives (the same spec for a practice task)."""
     blocks = []
     for index, x in enumerate(examples, start=1):
-        y = family.reference(spec, x)
+        y = family.reference(answered, x)
         blocks.append(
             f"Example {index}\n\nInput `x`:\n```json\n{show(x)}\n```\n"
             f"Return value:\n```json\n{show(y)}\n```"
@@ -260,7 +305,7 @@ def render_statement[S](family: FamilyDef[S], spec: S, level: int, seed: int) ->
         [
             f"# World task: {family.title} (level {level})",
             "",
-            f"Task id: `{task_id_for(family.name, level, seed)}`",
+            f"Task id: `{task_id}`",
             "",
             "## What to deliver",
             "",
@@ -277,8 +322,9 @@ def render_statement[S](family: FamilyDef[S], spec: S, level: int, seed: int) ->
             "",
             "## Specification",
             "",
-            family.describe(spec),
+            family.describe(stated),
             "",
+            *([note, ""] if note else []),
             "## Worked examples",
             "",
             "\n\n".join(blocks),
@@ -303,6 +349,37 @@ def classify[S](family: FamilyDef[S], spec: S, x: JsonValue, expected: JsonValue
     if json_kind(got) != json_kind(expected):
         return WRONG_TYPE
     return None if got_text == canonical(expected) else WRONG_ANSWER
+
+
+def graded[S](family: FamilyDef[S], spec: S, cases: list[tuple[JsonValue, JsonValue]], run_cases: RunCases) -> WorldVerdict:
+    """Run a solution on the (input, expected) cases and grade every output against spec; the verdict carries the
+    constant baseline of the cases. A broken runner passes nothing."""
+    baseline = constant_baseline(family, spec, cases)
+    outputs, problem = run_safely(run_cases, [x for x, _ in cases])
+    if outputs is None:
+        return WorldVerdict(False, len(cases), 0, f"Passed 0 of {len(cases)} hidden cases: {problem}.", baseline)
+    kinds = [classify(family, spec, x, want, got) for (x, want), got in zip(cases, outputs, strict=True)]
+    passed = sum(1 for kind in kinds if kind is None)
+    return WorldVerdict(passed == len(cases), len(cases), passed, feedback_text(len(cases), kinds), baseline)
+
+
+def constant_baseline[S](family: FamilyDef[S], spec: S, cases: list[tuple[JsonValue, JsonValue]]) -> int:
+    """The most of cases one constant answer passes: each of the BASELINE_ANSWERS commonest expected answers, and each
+    GENERIC_ANSWERS constant a lenient check may accept though no case expects it, is graded as if a solver returned
+    it for every input, and the best count is kept. 0 for no cases."""
+    if not cases:
+        return 0
+    common = [json.loads(text) for text, _ in Counter(canonical(want) for _, want in cases).most_common(BASELINE_ANSWERS)]
+    return max(sum(classify(family, spec, x, want, answer) is None for x, want in cases)
+               for answer in [*common, *GENERIC_ANSWERS])
+
+
+def paid_share(passed: int, total: int, baseline: int) -> float:
+    """The share of cases passed above the constant baseline, rescaled so all of them is 1.0: a constant answer earns
+    0, and so does any total the baseline already covers."""
+    if total <= baseline:
+        return 0.0
+    return max(0, passed - baseline) / (total - baseline)
 
 
 def json_kind(value: JsonValue) -> str:

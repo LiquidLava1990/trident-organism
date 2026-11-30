@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+NOVELTY_CREDIT = "novelty"  # FamilyGain.credit_key of a novelty sitting's results
 PREDICTION_HELP = (
     "a prediction the core can score: 'score up', 'score same', 'score down' or 'score 7' (checks passing), "
     "'level up' or 'level same' (your World level after an exam), or 'time 600' (seconds this wake takes)"
@@ -41,6 +42,8 @@ class FamilyGain:
     share_change: float = 0.0  # how far the hidden cases passed share beat the best share at this level
     first_pass: bool = False  # a reserved family passed at its first meeting
     full_marks: bool = False  # every hidden case of the first run passed
+    novel_share: float = 0.0  # a dialect item's share of discriminating hidden cases passed at its one meeting
+    credit_key: str = ""  # NOVELTY_CREDIT for a result of a novelty sitting (it moves no practice level), else ""
 
 
 @dataclass(frozen=True)

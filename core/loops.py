@@ -121,8 +121,15 @@ FORCED_PRUNE = "You were told to prune: merge, forget or delete what is never us
 
 def family_gain(result: FamilyGain) -> float:
     """One family's World learning progress at one exam: levels risen weigh most, then the change in hidden cases
-    passed share at its level, then a first-meeting pass on a reserved family."""
-    return WORLD_WEIGHT * result.levels_risen + result.share_change + (FIRST_MEETING_GAIN if result.first_pass else 0.0)
+    passed share at its level, then a first-meeting pass on a reserved family, and a dialect item's share of
+    discriminating hidden cases passed at its one meeting (novel_share), weighed as a first meeting."""
+    first = FIRST_MEETING_GAIN if result.first_pass else 0.0
+    return WORLD_WEIGHT * result.levels_risen + result.share_change + first + FIRST_MEETING_GAIN * result.novel_share
+
+
+def _credit_key(result: FamilyGain) -> str:
+    """What a result's loop credit is counted since: its credit key (NOVELTY_CREDIT for a novelty result), else its family."""
+    return result.credit_key or result.family
 
 
 def world_gain(results: Sequence[FamilyGain]) -> float:
@@ -133,12 +140,29 @@ def world_gain(results: Sequence[FamilyGain]) -> float:
 def gain(outcome: WakeOutcome) -> float:
     """The one gain source: -1 for REVERTED and FAILED, else world_gain ("world") or the old rule ("checks"),
     less IDLE_PENALTY for an IDLE wake that is not play."""
-    if outcome.verdict in ("REVERTED", "FAILED"):
-        return -1.0
     value = _checks_gain(outcome) if outcome.reward == REWARD_CHECKS else world_gain(outcome.world)
-    if outcome.verdict == "IDLE" and outcome.loop != PLAY:
-        value -= IDLE_PENALTY
-    return value
+    return _settled_gain(outcome.verdict, outcome.loop, value)
+
+
+def row_gain(row: Mapping[str, object], reward: str) -> float:
+    """gain() of a wake from its history row (core.referee.WakeRecord), for readers of the history such as the RSI
+    gauge. Under "world" it is the whole World gain graded in the wake (the row's world_gain), never the share the loop
+    ledger kept after passing the rest on. Under "checks" a BETTER label counts 1 (the row holds no World levels)."""
+    verdict, label = str(row.get("verdict") or ""), str(row.get("label") or "")
+    named = label if verdict == "KEPT" and label else verdict
+    if reward == REWARD_CHECKS:
+        value = 1.0 if named == "BETTER" else 0.0
+    else:
+        paid = row.get("world_gain")
+        value = float(paid) if isinstance(paid, (int, float)) and not isinstance(paid, bool) else 0.0
+    return _settled_gain(named, str(row.get("loop") or ""), value)
+
+
+def _settled_gain(verdict: str, loop: str, value: float) -> float:
+    """-1 for REVERTED and FAILED, else value less IDLE_PENALTY for an IDLE wake that is not play."""
+    if verdict in ("REVERTED", "FAILED"):
+        return -1.0
+    return value - IDLE_PENALTY if verdict == "IDLE" and loop != PLAY else value
 
 
 def _paid_later(outcome: WakeOutcome, value: float) -> bool:
@@ -344,16 +368,17 @@ class LoopBook:
     # ------------------------------------------------------------ choosing
 
     def choose(self, drives: Mapping[str, float], stagnant: bool, signals: Mapping[str, float] | None = None, *,
-               host: PolicyHost | None = None) -> LoopChoice:
+               host: PolicyHost | None = None, unfed: frozenset[str] = frozenset()) -> LoopChoice:
         """The loop for this wake. signals are the named vitals loop triggers compare (core.vitals.loop_signals). The
         kernel's own picks come first and the cortex cannot override them: a forced kind, a trigger that holds, a
         play wake, the floor. Only then is the cortex's loop_choice (P-41 S11) asked through host, among the loops
-        that may run now; an answer naming none of them, or no host, gives the loop neglected longest."""
+        that may run now; an answer naming none of them, or no host, gives the loop neglected longest. unfed names
+        drives with no food in reach (DriveBook.unfed), which the play test leaves out."""
         with self._lock:
             data = self._load()
             self._sync(data)
             choice = (
-                self._forced(data) or self._triggered(data, signals or {}) or self._play(data, drives)
+                self._forced(data) or self._triggered(data, signals or {}) or self._play(data, drives, unfed)
                 or self._floor(data) or self._free(data, drives, stagnant, host)
             )
             self._mark_pick(data, choice.name)
@@ -414,11 +439,16 @@ class LoopBook:
                 return self._choice(data, name, f"its trigger holds: {text}")
         return None
 
-    def _play(self, data: dict[str, object], drives: Mapping[str, float]) -> LoopChoice | None:
+    def _play(self, data: dict[str, object], drives: Mapping[str, float], unfed: frozenset[str]) -> LoopChoice | None:
+        """A play wake when every drive that can be fed now is below play_below; one with no food in reach (unfed)
+        would rise for good and keep play out, so it is left out of the test."""
         below = self._settings().drives.play_below
-        if drives and all(level < below for level in drives.values()):
-            return self._choice(data, PLAY, f"every drive is below {below}: this is a play wake")
-        return None
+        counted = {name: level for name, level in drives.items() if name not in unfed}
+        if not counted or any(level >= below for level in counted.values()):
+            return None
+        left_out = sorted(set(drives) & unfed)
+        aside = f" ({', '.join(left_out)} left out: no food in reach)" if left_out else ""
+        return self._choice(data, PLAY, f"every drive is below {below}{aside}: this is a play wake")
 
     def _floor(self, data: dict[str, object]) -> LoopChoice | None:
         loops = self._settings().loops
@@ -515,9 +545,15 @@ class LoopBook:
 
     def _wake_up(self, data: dict[str, object], name: str, record: dict[str, object], why: str) -> None:
         record["gainless"] = 0
-        if record["state"] == DORMANT and self._live_count(data) < self._settings().loops.max_live:
+        if record["state"] != DORMANT:
+            return
+        max_live = self._settings().loops.max_live
+        if self._live_count(data) < max_live:
             record["state"] = LIVE
             self._notice(data, f"your loop {name} {why} and is live again.")
+            return
+        self._notice(data, f"your loop {name} {why} and waits for a free live place: all {max_live} are taken. "
+                           f"It goes live when a live loop goes dormant or is retired.")
 
     def _notice(self, data: dict[str, object], text: str) -> None:
         data["notices"] = [*data["notices"], text][-20:]  # type: ignore[misc]
@@ -565,13 +601,15 @@ class LoopBook:
                 self._update_state(data, str(name), record, 0.0)
 
     def _credit_families(self, data: dict[str, object], outcome: WakeOutcome) -> tuple[float, set[str]]:
-        """Each family's gain is split evenly over the wakes since that family's last exam and the graded wake itself;
-        a loss pays no one. Returns the shares passed on to the earlier wakes and the loops they went to."""
+        """Each result's gain is split evenly over the wakes since its credit key's last exam (its family's, or the last
+        novelty sitting's for a novelty result) and the graded wake itself; a loss pays no one. Returns the shares
+        passed on to the earlier wakes and the loops they went to."""
         examined: dict[str, int] = data["examined"]  # type: ignore[assignment]
+        last = {_credit_key(result): examined.get(_credit_key(result), -1) for result in outcome.world}
+        examined.update(dict.fromkeys(last, outcome.wake_number))
         passed_on, paid = 0.0, set()
         for result in outcome.world:
-            since = examined.get(result.family, -1)
-            examined[result.family] = outcome.wake_number
+            since = last[_credit_key(result)]
             amount = family_gain(result)
             wakes = [str(entry["loop"]) for entry in data["ran"] if int(entry["wake"]) > since]  # type: ignore[union-attr, index]
             if amount <= 0 or not wakes:

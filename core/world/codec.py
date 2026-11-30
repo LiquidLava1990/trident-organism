@@ -13,7 +13,7 @@ import random
 from dataclasses import dataclass, replace
 from typing import Callable
 
-from core.world.engine import FamilyDef, JsonValue
+from core.world.engine import PROBED_TO, FamilyDef, JsonValue
 
 AFFINE_A = (3, 5, 7, 9, 11, 15, 17, 19, 21, 23, 25)
 MOVABLE = ("affine", "reverse", "blocks", "swap", "interleave", "digits", "xor")
@@ -290,4 +290,5 @@ FAMILY: FamilyDef[CodecSpec] = FamilyDef(
     make_input=make_input,
     reference=reference,
     difficulty=difficulty,
+    top_level=PROBED_TO,  # proven: structure rises every 3 levels and the reference stays far inside the time limit
 )

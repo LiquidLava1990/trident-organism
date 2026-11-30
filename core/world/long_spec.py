@@ -18,7 +18,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, replace
 
-from core.world.engine import FamilyDef, GenerationError, JsonValue
+from core.world.engine import PROBED_TO, FamilyDef, GenerationError, JsonValue
 
 CATEGORY_POOL = ("books", "tools", "food", "toys", "garden", "audio", "paint", "shoes", "tea", "lamps")
 TIERS = ("basic", "silver", "gold")
@@ -345,4 +345,5 @@ FAMILY: FamilyDef[PriceSpec] = FamilyDef(
     reference=reference,
     difficulty=difficulty,
     witnesses=witnesses,
+    top_level=PROBED_TO,  # proven: structure rises every 3 levels and the reference stays far inside the time limit
 )

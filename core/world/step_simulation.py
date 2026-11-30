@@ -7,7 +7,9 @@ order and the first that applies wins. Levels add structure, not size: one
 more rule every three levels, one more state every four, exceptions from level
 6, a two-phase checkerboard update from level 9, a memory (cells that just
 changed are held for one step) from level 12 and two alternating rule lists
-from level 15. Grids and step counts stop growing early.
+from level 15. Grids and step counts stop growing early; past level 30 the
+grid grows again, one row and column every GRID_EVERY levels, only so that
+every one of the ever more rules still fires on typical grids.
 """
 
 from __future__ import annotations
@@ -16,14 +18,15 @@ import random
 from collections import Counter
 from dataclasses import dataclass, replace
 
-from core.world.engine import FamilyDef, GenerationError, JsonValue
+from core.world.engine import PROBED_TO, PROVEN_TOP, FamilyDef, GenerationError, JsonValue
 
 ORTHO = ((-1, 0), (1, 0), (0, -1), (0, 1))
 MOORE = ORTHO + ((-1, -1), (-1, 1), (1, -1), (1, 1))
 BOUNDARIES = ("wrap", "dead", "mirror")
 TIERS = {"exceptions": 6, "checkerboard": 9, "refractory": 12, "alternate": 15}
 MAX_STATES = 6
-MAX_SIZE = 8
+MAX_SIZE = 8  # up to PROVEN_TOP
+GRID_EVERY = 8  # past PROVEN_TOP the grid side grows by one every this many levels
 MAX_STEPS = 6
 PROBES = 6
 MIN_FIRES = 2  # probes on which every rule must fire, and every exception and the memory must bite
@@ -76,6 +79,11 @@ def state_count(level: int) -> int:
     return min(MAX_STATES, 2 + level // 4)
 
 
+def grid_size(level: int) -> int:
+    """The side of a grid: 4 + level // 2 up to MAX_SIZE, then one more every GRID_EVERY levels past PROVEN_TOP."""
+    return min(MAX_SIZE, 4 + level // 2) + max(0, level - PROVEN_TOP) // GRID_EVERY
+
+
 def exception_count(level: int) -> int:
     return 0 if level < TIERS["exceptions"] else 1 + (level - TIERS["exceptions"]) // 5
 
@@ -109,7 +117,7 @@ def _draw_spec(rng: random.Random, level: int) -> CellSpec:
     return CellSpec(
         level=level, states=states, rules=tuple(rules[:split]), alternate=tuple(rules[split:]), moore=moore,
         boundary=rng.choice(BOUNDARIES), checkerboard=level >= TIERS["checkerboard"],
-        refractory=level >= TIERS["refractory"], size=min(MAX_SIZE, 4 + level // 2),
+        refractory=level >= TIERS["refractory"], size=grid_size(level),
         max_steps=min(MAX_STEPS, 1 + level),
     )
 
@@ -367,4 +375,5 @@ FAMILY: FamilyDef[CellSpec] = FamilyDef(
     make_input=make_input,
     reference=reference,
     difficulty=difficulty,
+    top_level=PROBED_TO,  # proven: structure rises every 3 levels and the reference stays far inside the time limit
 )

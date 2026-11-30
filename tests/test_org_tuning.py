@@ -11,9 +11,9 @@ from org_cortex_helpers import seed_host
 from org_dynamics_helpers import Project, outcome
 
 from core.errors import OptionError
-from core.outcome import FamilyGain
-from core.settings import WorldSettings, read_options
-from core.tuning import Tuning
+from core.outcome import NOVELTY_CREDIT, FamilyGain
+from core.settings import WorldSettings, apply_options, read_options
+from core.tuning import TUNABLE, Tuning
 
 
 def self_tune(tuning: Tuning, records: list[dict[str, object]], node_load: float | None = None, pace: object = None) -> list[str]:
@@ -49,7 +49,7 @@ class ExamCadenceTests(unittest.TestCase):
 
 class TuneJudgeTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.project = Project(self, loops={"tune_window": 3})
+        self.project = Project(self, loops={"tune_window": 3}, steer={"reward": "checks"})  # outcome() wakes are paid by checks
         self.tuning = Tuning(self.project.paths, self.project.current)
         self.lessons = self.project.paths.body / "memory" / "lessons.md"
 
@@ -84,6 +84,28 @@ class TuneJudgeTests(unittest.TestCase):
         self.tuning.apply("max_steps", 30, "try fewer", "organism")
         self.feed(4, ["REVERTED"] * 3)
         self.assertEqual(read_options(self.project.paths.options)["max_steps"], 70)
+
+    def test_under_the_world_reward_a_tune_is_never_undone_by_exam_phase(self) -> None:
+        """P-57 F7: gain lands on exam wakes only. With an unchanged World every exam pays the same, so the tune must
+        stay, whichever wakes of its window happened to hold an exam."""
+        self.project.settings = dataclasses.replace(
+            self.project.settings, steer=dataclasses.replace(self.project.settings.steer, reward="world"))
+        paid = (FamilyGain("codec", share_change=0.5),)
+
+        def wake(number: int) -> None:
+            exam = number % 4 == 0
+            self.tuning.judge(outcome(number, "exam" if exam else "improve", reward="world", world=paid if exam else ()))
+
+        for number in range(1, 13):
+            wake(number)
+        message = self.tuning.apply("max_steps", 40, "fewer steps should be enough", "organism")
+        self.assertIn("judged over the next 3 graded exams", message)
+        for number in range(13, 27):
+            wake(number)
+        self.assertEqual(read_options(self.project.paths.options)["max_steps"], 40)
+        self.assertFalse(self.lessons.exists(), "no false lesson that the tune lowered yield")
+        journal = (self.project.paths.state / "tuning.jsonl").read_text(encoding="utf-8")
+        self.assertIn('"judged": "kept"', journal)
 
     def test_a_value_changed_since_is_left_alone(self) -> None:
         self.feed(1, ["BETTER"] * 3)
@@ -325,9 +347,50 @@ class SelfTuneTests(unittest.TestCase):
         self.assertEqual(read_options(self.project.paths.options)["exam_every"], 4)
         for wake in range(2, 2 + self.project.settings.loops.tune_window):  # the move is judged before exams move again
             self.tuning.judge(outcome(wake, "exam", world_level_before=3, world_level_after=3))
-        self.project.settings = dataclasses.replace(self.project.settings, urges=dataclasses.replace(self.project.settings.urges, exam_every=10))
+        self.project.settings = dataclasses.replace(self.project.settings, urges=dataclasses.replace(self.project.settings.urges, exam_every=8))
         self_tune(self.tuning, [])
-        self.assertEqual(read_options(self.project.paths.options)["exam_every"], 11)
+        self.assertEqual(read_options(self.project.paths.options)["exam_every"], 9, "flat levels: one later, under the cap of 10")
+
+
+class WorldPlateauTests(unittest.TestCase):
+    """P-57 F1: under the World reward only exam wakes can pay, so self-tuning must judge by exams and never ratchet
+    one way on a plateau: the interval and the exam cadence stay under the owner's caps."""
+
+    def setUp(self) -> None:
+        self.project = Project(self, steer={"reward": "world"}, wake={"wake_interval_s": 60.0, "pause_poll_s": 0.01, "max_steps": 20})
+        self.tuning = Tuning(self.project.paths, self.project.current)
+        self.base = self.project.settings
+
+    def run_wakes(self, wakes: range, exam_gain: FamilyGain) -> None:
+        """Wakes as the runner judges them: an exam every 6th wake paying exam_gain, self-tuning every 10th."""
+        for wake in wakes:
+            exam = wake % 6 == 0
+            self.tuning.judge(outcome(wake, "exam" if exam else "improve", "NEUTRAL", reward="world",
+                                      world=(exam_gain,) if exam else ()))
+            if wake % 10 == 0:
+                self.project.settings = apply_options(self.base, read_options(self.project.paths.options))
+                self_tune(self.tuning, [])
+        self.project.settings = apply_options(self.base, read_options(self.project.paths.options))
+
+    def test_fifty_plateau_wakes_stay_under_the_caps(self) -> None:
+        self.run_wakes(range(1, 51), FamilyGain("codec"))
+        self.run_wakes(range(51, 401), FamilyGain("codec"))
+        self.assertLessEqual(self.project.settings.wake.wake_interval_s, 600.0)
+        self.assertLessEqual(self.project.settings.urges.exam_every, 10)
+
+    def test_a_reserved_sitting_with_no_level_is_not_read_as_flat(self) -> None:
+        self.run_wakes(range(1, 51), FamilyGain("diagnosis", credit_key=NOVELTY_CREDIT))
+        self.assertEqual(self.project.settings.urges.exam_every, 5, "a novelty sitting never moves a practice level")
+
+    def test_a_run_of_paid_exams_shortens_the_interval(self) -> None:
+        self.run_wakes(range(1, 31), FamilyGain("codec", share_change=0.2))
+        self.assertLess(self.project.settings.wake.wake_interval_s, 60.0)
+
+    def test_the_caps_are_owner_options(self) -> None:
+        self.assertEqual(self.base.loops.selftune_interval_max_s, 600.0)
+        self.assertEqual(self.base.loops.selftune_exam_every_max, 10)
+        self.assertNotIn("selftune_interval_max_s", TUNABLE)
+        self.assertNotIn("selftune_exam_every_max", TUNABLE)
 
 
 if __name__ == "__main__":

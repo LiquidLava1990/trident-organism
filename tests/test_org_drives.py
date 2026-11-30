@@ -4,6 +4,8 @@ the why question, the question ledger, genes, and what the wake context and dash
 from __future__ import annotations
 
 import json
+import os
+import time
 import unittest
 from pathlib import Path
 
@@ -93,6 +95,18 @@ class CuriosityTests(DriveTestBase):
         self.assertLess(self.level("curiosity"), start)
         self.assertEqual(self.book.questions_status()["closed"], 1)
 
+    def test_evidence_must_name_a_file_changed_after_the_question_was_asked(self) -> None:
+        """P-57 N1: citing any file that already stood when the question was asked closes nothing."""
+        old = self.project.paths.body / "self" / "ME.md"
+        old.write_text("written before the question", encoding="utf-8")
+        an_hour_ago = time.time() - 3600
+        os.utime(old, (an_hour_ago, an_hour_ago))
+        self.book.ledger.ask("how", "How does git store a tree?", "git", "organism", 2)
+        with self.assertRaisesRegex(ToolRefused, "changed after"):
+            self.book.ledger.answer("q1", "with objects", "see self/ME.md", 3)
+        (self.project.paths.body / "self" / "GIT.md").write_text("trees are objects", encoding="utf-8")
+        self.assertIn("closed q1", self.book.ledger.answer("q1", "with objects", "see self/ME.md and self/GIT.md", 3))
+
     def test_ask_validates_kind_text_and_area(self) -> None:
         self.assertEqual(self.book.ledger.ask("how", "How does git store a tree?", "git", "organism", 2), "q1")
         for kind, text, area in (("when", "x", ""), ("how", "", ""), ("how", "x" * 600, ""), ("how", "ok", "Bad Area!")):
@@ -161,6 +175,23 @@ class RatingTests(DriveTestBase):
         record_rating(paths, 1_000_000, kind="outbox", item="note.md", rating=DOWN, preview="noise")
         self.book.observe(outcome(3))
         self.assertAlmostEqual(self.level("purpose"), before + 2 * self.rates.purpose_rate, places=3)
+
+
+class FoodInReachTests(DriveTestBase):
+    def test_purpose_has_no_food_in_reach_once_the_owner_is_quiet_for_the_digest_window(self) -> None:
+        """P-57 N2: purpose is fed only by the owner; with no owner word for digest_window wakes it cannot be fed."""
+        self.assertEqual(self.book.unfed(owner_waiting=False), frozenset())
+        for wake in range(1, 5):
+            self.book.observe(outcome(wake))
+        self.assertEqual(self.book.unfed(owner_waiting=False), frozenset({"purpose"}))
+        self.assertEqual(self.book.unfed(owner_waiting=True), frozenset(), "a waiting owner message is food in reach")
+        record_rating(self.project.paths, 1_000_000, kind="chat", item="c1", rating=UP, preview="a helpful answer")
+        self.book.observe(outcome(5))
+        self.assertEqual(self.book.unfed(owner_waiting=False), frozenset(), "a rating puts the owner back in reach")
+        for wake in range(6, 10):
+            self.book.observe(outcome(wake))
+        self.book.observe(outcome(10, loop="", urge="OWNER"))
+        self.assertEqual(self.book.unfed(owner_waiting=False), frozenset(), "an owner wake puts the owner back in reach")
 
 
 class OtherDriveTests(DriveTestBase):

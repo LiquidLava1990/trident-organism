@@ -5,8 +5,11 @@ of subtraction, floor or truncating division, the sign rule of modulo, what
 happens on underflow and on division by zero, optional modular arithmetic, the
 loop cap and the error word. Level: one more operation per level up to level
 12, then one more every two levels, longer programs, conditional units, blocks
-and loops (nested from level 7). Every hidden set carries, for each stated
-convention, a program whose answer changes when that convention is misread.
+and loops (nested from level 7). Past level 30, when the operations have run
+out, one more defined word every three levels: a word that runs a fixed list of
+words (earlier defined words among them) as one unit. Every hidden set carries,
+for each stated convention, a program whose answer changes when that convention
+is misread.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, replace
 
-from core.world.engine import FamilyDef, JsonValue
+from core.world.engine import PROBED_TO, PROVEN_TOP, FamilyDef, JsonValue
 
 SYLLABLES = ("bo", "ka", "zu", "mi", "te", "ro", "vi", "na", "pe", "lu", "gi", "sa", "du", "fe")
 BASIC = ("add", "sub", "mul", "dup", "drop", "swap")
@@ -24,6 +27,9 @@ CONTROL = frozenset({"when", "loop"})
 LIMIT = 10**9
 ARITH = frozenset({"add", "sub", "mul", "div", "mod", "neg", "inc", "dec", "sq", "abs", "dbl"})
 ERROR_WORDS = ("error", "ERR", "fault", "crash", "bad")
+MACRO_SHARE = 0.25  # share of word draws that take a defined word, once the spec has any
+ERROR_SHARE = 0.2  # share of random programs allowed to fault, so the error answer is tested but never most of a set
+MACRO_PARTS = (2, 4)  # words in one defined word's body, at least and at most
 ARITY = {
     "add": 2, "sub": 2, "mul": 2, "div": 2, "mod": 2, "max": 2, "min": 2, "eq": 2, "lt": 2,
     "neg": 1, "inc": 1, "dec": 1, "sq": 1, "dup": 1, "drop": 1, "swap": 2, "over": 2, "rot": 3,
@@ -65,6 +71,11 @@ def extra_count(level: int) -> int:
     return min(len(EXTRA), count)
 
 
+def macro_count(level: int) -> int:
+    """Defined words: none up to PROVEN_TOP (EXTRA runs out there), then one more every 3 levels."""
+    return max(0, (level - PROVEN_TOP) // 3)
+
+
 class StackFault(Exception):
     """The program hit an error condition of the invented language."""
 
@@ -85,12 +96,17 @@ class StackSpec:
     close_word: str
     length: int
     nesting: int
+    macros: tuple[tuple[str, tuple[str, ...]], ...] = ()  # defined word -> the words it runs, in order
+
+
+def _word(rng: random.Random) -> str:
+    return "".join(rng.choice(SYLLABLES) for _ in range(rng.randint(2, 3)))
 
 
 def _words(rng: random.Random, count: int) -> list[str]:
     used: set[str] = set()
     while len(used) < count:
-        used.add("".join(rng.choice(SYLLABLES) for _ in range(rng.randint(2, 3))))
+        used.add(_word(rng))
     words = sorted(used)
     rng.shuffle(words)
     return words
@@ -103,7 +119,7 @@ def build_spec(rng: random.Random, level: int) -> StackSpec:
     if level >= 5:
         ops.append("loop")
     words = _words(rng, len(ops) + 2)
-    return StackSpec(
+    spec = StackSpec(
         level=level, names=dict(zip(ops, words, strict=False)), sub_top_first=rng.random() < 0.5,
         floor_div=rng.random() < 0.5, mod_follows_divisor=rng.random() < 0.5,
         underflow_zero=rng.random() < 0.4, zero_div_zero=rng.random() < 0.5,
@@ -112,6 +128,26 @@ def build_spec(rng: random.Random, level: int) -> StackSpec:
         open_word=words[-2], close_word=words[-1],
         length=5 + 3 * level, nesting=0 if level < 5 else (1 if level < 7 else 2),
     )
+    return _with_macros(rng, spec)
+
+
+def _with_macros(rng: random.Random, spec: StackSpec) -> StackSpec:
+    """The spec with its defined words; drawn after everything else, so levels up to PROVEN_TOP never change. Each
+    body draws from the plain words and the defined words before it."""
+    count = macro_count(spec.level)
+    if not count:
+        return spec
+    taken = {*spec.names.values(), spec.open_word, spec.close_word}
+    pool = [word for op, word in spec.names.items() if op not in CONTROL]
+    macros: list[tuple[str, tuple[str, ...]]] = []
+    while len(macros) < count:
+        word = _word(rng)
+        if word in taken:
+            continue
+        taken.add(word)
+        macros.append((word, tuple(rng.choice(pool) for _ in range(rng.randint(*MACRO_PARTS)))))
+        pool.append(word)
+    return replace(spec, macros=tuple(macros))
 
 
 # ---------------------------------------------------------------- interpreter (reference)
@@ -119,8 +155,14 @@ def build_spec(rng: random.Random, level: int) -> StackSpec:
 type Unit = int | str | list[Unit]
 
 
+def _expand(ops: dict[str, str], defined: dict[str, tuple[str, ...]], word: str) -> list[Unit]:
+    """A defined word as one block of the operations it runs, its own defined words expanded in turn."""
+    return [_expand(ops, defined, part) if part in defined else ops[part] for part in defined[word]]
+
+
 def parse(spec: StackSpec, program: str) -> list[Unit]:
     ops = {word: op for op, word in spec.names.items()}
+    defined = dict(spec.macros)
     stack: list[list[Unit]] = [[]]
     for token in program.split():
         if token == spec.open_word:
@@ -132,6 +174,8 @@ def parse(spec: StackSpec, program: str) -> list[Unit]:
             stack[-1].append(block)
         elif token in ops:
             stack[-1].append(ops[token])
+        elif token in defined:
+            stack[-1].append(_expand(ops, defined, token))
         else:
             stack[-1].append(int(token))
     if len(stack) != 1:
@@ -249,6 +293,8 @@ def reference(spec: StackSpec, x: JsonValue) -> JsonValue:
 def _next_word(spec: StackSpec, rng: random.Random, depth: int) -> str:
     if depth < 2 or rng.random() < 0.3:
         return str(rng.randint(-9, 20))
+    if spec.macros and rng.random() < MACRO_SHARE:
+        return rng.choice(spec.macros)[0]
     ops = [op for op in spec.names if ARITY[op] <= depth or rng.random() < 0.05]
     return spec.names[rng.choice(ops)]
 
@@ -303,13 +349,42 @@ def witnesses(spec: StackSpec, rng: random.Random) -> list[JsonValue]:
 
 
 def make_input(spec: StackSpec, rng: random.Random) -> JsonValue:
-    allow_error = rng.random() < 0.2
-    program = ""
+    """A random program; one in ERROR_SHARE may fault. Past PROVEN_TOP, where long programs nearly always fault, a
+    program that should not fault and kept faulting is cut back to its longest unit prefix that runs (P-57 review),
+    so the error answer stays near ERROR_SHARE of the cases. Levels up to PROVEN_TOP keep their proven inputs."""
+    allow_error = rng.random() < ERROR_SHARE
+    tokens: list[str] = []
     for _ in range(40):
-        program = " ".join(_sequence(spec, rng, spec.length, spec.nesting))
-        if allow_error or reference(spec, program) != spec.error_word:
-            return program
-    return program
+        tokens = _sequence(spec, rng, spec.length, spec.nesting)
+        if allow_error or reference(spec, " ".join(tokens)) != spec.error_word:
+            return " ".join(tokens)
+    return " ".join(tokens) if spec.level <= PROVEN_TOP else _running_prefix(spec, tokens)
+
+
+def _running_prefix(spec: StackSpec, tokens: list[str]) -> str:
+    """The longest prefix of tokens, cut after a whole top-level unit, that runs without a fault, found by halving (a
+    run that faults keeps faulting as the program grows); every prefix returned is run to prove it. "" when even the
+    first unit faults."""
+    ends = _unit_ends(spec, tokens)
+    low, high, best = 0, len(ends), ""
+    while low < high:
+        units = (low + high + 1) // 2
+        program = " ".join(tokens[:ends[units - 1]])
+        if reference(spec, program) != spec.error_word:
+            low, best = units, program
+        else:
+            high = units - 1
+    return best
+
+
+def _unit_ends(spec: StackSpec, tokens: list[str]) -> list[int]:
+    """The token counts at which a top-level unit ends: after each word outside a block, and after each block."""
+    ends, depth = [], 0
+    for count, token in enumerate(tokens, start=1):
+        depth += (token == spec.open_word) - (token == spec.close_word)
+        if depth == 0:
+            ends.append(count)
+    return ends
 
 
 # ---------------------------------------------------------------- statement
@@ -356,6 +431,8 @@ def describe(spec: StackSpec) -> str:
     ]
     for op, word in spec.names.items():
         lines.append(f"- `{word}`: {_meaning(spec, op)}")
+    for word, body in spec.macros:
+        lines.append(f"- `{word}`: a defined word: run `{' '.join(body)}` in order, as one unit")
     if spec.nesting:
         lines.append(f"- `{spec.open_word}` ... `{spec.close_word}` groups the tokens between them into one "
                      "block. Blocks may nest. Running a block runs its tokens in order.")
@@ -365,11 +442,14 @@ def describe(spec: StackSpec) -> str:
                      "conditional or loop word, the unit is that word together with its own next unit "
                      "(recursively). If there is no next unit inside the current block (or program), the "
                      "condition or count is still popped and nothing more happens.")
+    if spec.macros:
+        lines.append("- A defined word is one unit, like a block: running it runs its words in order, and a "
+                     "conditional or loop word before it runs or repeats all of them.")
     return "\n".join(lines)
 
 
 def difficulty(spec: StackSpec) -> float:
-    return len(spec.names) + spec.length / 3 + 3 * spec.nesting + (2 if spec.modulus else 0)
+    return len(spec.names) + len(spec.macros) + spec.length / 3 + 3 * spec.nesting + (2 if spec.modulus else 0)
 
 
 FAMILY: FamilyDef[StackSpec] = FamilyDef(
@@ -381,4 +461,5 @@ FAMILY: FamilyDef[StackSpec] = FamilyDef(
     reference=reference,
     difficulty=difficulty,
     witnesses=witnesses,
+    top_level=PROBED_TO,  # proven: structure rises every 3 levels and the reference stays far inside the time limit
 )

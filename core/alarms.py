@@ -16,6 +16,8 @@ condition ends:
   it names what was repaired (measured by core.selfapply.reconcile_at_start, raised by the runner)
 - voided_wakes: the last VOIDS_IN_A_ROW wakes or more were all voided (core.node_watch): the model node keeps
   failing, so the organism is not living at all; the next judged wake closes it
+- world_saturated: under steer.reward "world" nothing in the World can pay any more (core.world_saturation, P-56);
+  while it is open the flat alarm stays shut, because the measure ran out, not the organism
 
 Open alarms live in state/alarms.json. Home shows them as a banner and alarms_text gives the digest its line.
 """
@@ -33,6 +35,7 @@ from pathlib import Path
 from core.referee import JsonlLog, tail_lines
 from core.settings import Paths, Settings
 from core.vitals import VOIDED, counted_rows
+from core.world_saturation import SATURATED_TEXT, world_saturated
 
 log = logging.getLogger("organism.alarms")
 
@@ -44,6 +47,7 @@ FLAT, REVERTS, UNREACHABLE, QUARANTINE, STORE_FULL, RESTARTS, DRIVER_FLAT, RESCU
     "flat", "reverts", "mind_unreachable", "quarantine", "store_full", "restarts", "driver_flat", "rescued", "cortex_damaged",
 )
 VOIDS = "voided_wakes"
+SATURATED = "world_saturated"
 VOIDS_IN_A_ROW = 3  # voided wakes in a row that open the voided_wakes alarm
 RESCUE_OPEN_S = 24 * 3600.0
 REVERT_WINDOW = 20
@@ -226,8 +230,10 @@ def evaluate(paths: Paths, settings: Settings, wake: int, extra: dict[str, str |
     history = counted_rows(raw_history)  # a voided wake is no evidence
     vitals = JsonlLog(paths.vitals_log, settings.storage.jsonl_max_bytes).tail(rows)
     now = time.time()
+    saturated = world_saturated(paths.state, settings)
     measures: dict[str, Callable[[], str | None]] = {
-        FLAT: lambda: flat_measure(history, vitals, settings.steer.alarm_flat_wakes),
+        FLAT: lambda: None if saturated else flat_measure(history, vitals, settings.steer.alarm_flat_wakes),
+        SATURATED: lambda: SATURATED_TEXT if saturated else None,
         REVERTS: lambda: reverts_measure(history),
         UNREACHABLE: lambda: unreachable_measure(paths, now),
         RESCUED: lambda: rescue_measure(paths, now),

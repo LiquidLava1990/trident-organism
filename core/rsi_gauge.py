@@ -1,9 +1,10 @@
 """The core's own RSI gauge (core/templates/OBJECTIVE.md, RSI): fitness gained per unit of energy, per epoch.
 
-Counted only from the core's records, never from the organism's files: the gain of each wake is core.loops.gain as
-the loop ledger (state/loop_yield.jsonl) recorded it, and its energy is the tokens it wrote (the history row's
-tokens_out, core.vitals.EnergyMeter). A history row the ledger lacks counts gain() of what the row says. Voided wakes
-count for nothing, and under steer.reward "world" so do the wakes paid by the old checks rule (P-54). An epoch is steer.rsi_epoch_wakes counted wakes in a row, the owner's definition; the rate of an
+Counted only from the core's records, never from the organism's files: the gain of each wake is core.loops.row_gain of
+its history row (under steer.reward "world" the whole World gain graded in it, never the loop ledger's retained share,
+which shrinks as exams come further apart; P-57 F3), and its energy is the tokens it wrote (the row's tokens_out,
+core.vitals.EnergyMeter). Voided wakes count for nothing, and under "world" so do the wakes paid by the old checks rule
+(P-54). An epoch is steer.rsi_epoch_wakes counted wakes in a row, the owner's definition; the rate of an
 epoch is its gain per RATE_TOKENS tokens written. RSI holds when that rate rises RSI_RISES epochs in a row.
 
 Epochs are counted from an anchor wake kept in state/rsi_gauge.json, so their bounds never slide as history grows. Only
@@ -15,13 +16,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 
-from core.loops import YIELD_LEDGER, gain
-from core.outcome import WakeOutcome
+from core.loops import row_gain
+from core.owner_changes import owner_changes
 from core.referee import JsonlLog
-from core.settings import REWARD_CHECKS, REWARD_WORLD, Paths, Settings
+from core.settings import REWARD_WORLD, Paths, Settings
 from core.vitals import VOIDED, read_state, write_state
 
 log = logging.getLogger("organism.rsi_gauge")
@@ -32,27 +33,29 @@ RSI_RISES = 5  # the objective: the rate rises across five epochs in a row
 EPOCHS_KEPT = 12  # whole epochs kept behind the current one; the anchor moves past older ones
 EPOCHS_SHOWN = 6  # whole epochs named in the line, newest last
 ROWS_PER_WAKE = 2  # history rows read per counted wake: room for voided rows between them
-LEDGER_ROWS_PER_WAKE = 6  # loop ledger rows read per history row: notices and credits sit between the gains
 GAUGE_HEAD = "Improvement rate (gain per 100k tokens written, counted by the core from its own records)"
 GAUGE_SECTION = "Improvement rate (the core's count)"  # the wake prompt's section holding the gauge line
 
 
 @dataclass(frozen=True)
 class Epoch:
-    """Counted wakes in a row: the first one's number, how many, their gain and the tokens they wrote."""
+    """Counted wakes in a row: the first one's number, how many, their gain, the tokens they wrote, the last one's
+    number, and what the owner changed that counts from inside it (P-57 F11: such an epoch's gain may be the owner's)."""
 
     first_wake: int
     wakes: int
     gain: float
     tokens_out: int
+    last_wake: int = 0
+    owner: tuple[str, ...] = ()
 
     @property
     def rate(self) -> float | None:
         """Gain per RATE_TOKENS tokens written; None for an epoch that wrote none."""
         return self.gain / self.tokens_out * RATE_TOKENS if self.tokens_out > 0 else None
 
-    def add(self, gained: float, tokens: int) -> Epoch:
-        return Epoch(self.first_wake, self.wakes + 1, self.gain + gained, self.tokens_out + tokens)
+    def add(self, gained: float, tokens: int, wake: int) -> Epoch:
+        return Epoch(self.first_wake, self.wakes + 1, self.gain + gained, self.tokens_out + tokens, wake, self.owner)
 
 
 @dataclass(frozen=True)
@@ -64,15 +67,13 @@ class Gauge:
     current: Epoch | None
 
     def rising(self) -> int:
-        """Whole epochs in a row, newest last, whose rate rose over the one before."""
-        return _streak(self._rates(), lambda before, after: after > before)
+        """Whole epochs in a row, newest last, whose rate rose over the one before. An epoch holding an owner change
+        ends the run: OBJECTIVE says a gain the owner made does not count."""
+        return _streak(self.closed, lambda before, after: not after.owner and _rose(before, after))
 
     def not_risen(self) -> int:
         """Whole epochs in a row, newest last, whose rate did not rise (an epoch without a rate included)."""
-        return _streak(self._rates(), lambda before, after: not after > before, unmeasured=True)
-
-    def _rates(self) -> list[float | None]:
-        return [epoch.rate for epoch in self.closed]
+        return _streak(self.closed, lambda before, after: not _rose(before, after), unmeasured=True)
 
     def counted(self) -> int:
         return sum(epoch.wakes for epoch in self.closed) + (self.current.wakes if self.current else 0)
@@ -86,7 +87,11 @@ class Gauge:
         return f"{GAUGE_HEAD}, last epochs oldest first: {rates}; {self._current_text()}. {self.trend()}"
 
     def trend(self) -> str:
-        """Whether the rate rose, in one sentence; before two whole epochs, how long until it can be told."""
+        """Whether the rate rose, in one sentence, then the epochs shown that hold an owner change; before two whole
+        epochs, how long until it can be told."""
+        return self._rise_text() + self._owner_text()
+
+    def _rise_text(self) -> str:
         if len(self.closed) < 2:
             return (f"{_wakes(2 * self.epoch_wakes - self.counted())} until the first comparison of two epochs; RSI needs the "
                     f"rate to rise {RSI_RISES} epochs in a row.")
@@ -98,6 +103,12 @@ class Gauge:
         if flat >= 2:
             return f"Not risen for {flat} epochs in a row; RSI needs {RSI_RISES} rises in a row."
         return f"Not risen in the last epoch; RSI needs {RSI_RISES} rises in a row."
+
+    def _owner_text(self) -> str:
+        """The epochs shown that hold an owner change, named; "" when none does."""
+        shown = [*self.closed[-EPOCHS_SHOWN:], *([self.current] if self.current is not None else [])]
+        named = [f"from wake {epoch.first_wake} ({', '.join(epoch.owner)})" for epoch in shown if epoch.owner]
+        return f" Epochs holding an owner change, which never count toward RSI: {'; '.join(named)}." if named else ""
 
     def _current_text(self) -> str:
         current = self.current
@@ -128,12 +139,17 @@ class Gauge:
         return f"Epochs oldest first: {rates}{now}. "
 
 
-def _streak(rates: list[float | None], rose: Callable[[float, float], bool], unmeasured: bool = False) -> int:
-    """Pairs in a row at the end of rates that pass rose(before, after); a pair with an unmeasured rate passes as
+def _rose(before: Epoch, after: Epoch) -> bool:
+    """Whether after's rate is above before's; the caller checks both are measured."""
+    return (after.rate or 0.0) > (before.rate or 0.0)
+
+
+def _streak(epochs: tuple[Epoch, ...], rose: Callable[[Epoch, Epoch], bool], unmeasured: bool = False) -> int:
+    """Pairs in a row at the end of epochs that pass rose(before, after); a pair with an unmeasured rate passes as
     unmeasured says."""
     count = 0
-    for before, after in reversed(list(pairwise(rates))):
-        passed = unmeasured if before is None or after is None else rose(before, after)
+    for before, after in reversed(list(pairwise(epochs))):
+        passed = unmeasured if before.rate is None or after.rate is None else rose(before, after)
         if not passed:
             break
         count += 1
@@ -167,27 +183,6 @@ def _number(value: object) -> float:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
 
-def _ledger_gains(paths: Paths, settings: Settings, rows: int) -> dict[int, float]:
-    """The gain the loop book recorded for each wake it learned from (LoopBook.record)."""
-    ledger = JsonlLog(paths.state / YIELD_LEDGER, settings.storage.jsonl_max_bytes).tail(rows * LEDGER_ROWS_PER_WAKE)
-    return {wake: _number(row.get("gain")) for row in ledger
-            if "event" not in row and (wake := _whole(row.get("wake"))) is not None and "gain" in row}
-
-
-def _row_gain(row: dict[str, object]) -> float:
-    """gain() of what a history row says, for a wake the loop ledger lacks (World levels unknown: no rise counted)."""
-    verdict = str(row.get("verdict") or "")
-    label = str(row.get("label") or "")
-    outcome = WakeOutcome(
-        wake_number=_whole(row.get("wake")) or 0, loop=str(row.get("loop") or ""), urge=str(row.get("urge") or ""),
-        verdict=label if verdict == "KEPT" and label else verdict, reason="", score_before=0, score_after=0,
-        world_level_before=None, world_level_after=None, model_calls=0, tokens_out=0, lane_seconds=0.0, seconds=0.0,
-        lanes_peak=1, lanes_allowed=1, intake=(), prediction="", prediction_hit=None, kinds=(),
-        reward=REWARD_CHECKS, world=(),  # a row the ledger lacks is counted by its label: World results are unknown
-    )
-    return gain(outcome)
-
-
 def _counted_rows(paths: Paths, settings: Settings) -> list[dict[str, object]]:
     """The history rows of counted wakes (not voided), oldest first, one per wake."""
     limit = (EPOCHS_KEPT + 2) * settings.steer.rsi_epoch_wakes * ROWS_PER_WAKE
@@ -208,13 +203,29 @@ def _anchor(paths: Paths) -> int | None:
     return _whole(read_state(paths.state / ANCHOR_FILE).get("wake"))
 
 
-def _epoch(rows: list[dict[str, object]], gains: dict[int, float]) -> Epoch:
-    """One epoch of counted history rows: the ledger's gain of each wake, else gain() of its row."""
+def _epoch(rows: list[dict[str, object]], reward: str) -> Epoch:
+    """One epoch of counted history rows: core.loops.row_gain of each."""
     epoch = Epoch(_whole(rows[0].get("wake")) or 0, 0, 0.0, 0)
     for row in rows:
-        wake = _whole(row.get("wake")) or 0
-        epoch = epoch.add(gains[wake] if wake in gains else _row_gain(row), int(_number(row.get("tokens_out"))))
+        epoch = epoch.add(row_gain(row, reward), int(_number(row.get("tokens_out"))), _whole(row.get("wake")) or 0)
     return epoch
+
+
+def _owner_in(changes: list[tuple[int, str]], after: int, before: int | None) -> tuple[str, ...]:
+    """What the owner changed at wakes from after up to (not at) before, None for no end. A change at wake W counts
+    from wake W + 1, so it belongs to the epoch holding W + 1."""
+    return tuple(dict.fromkeys(what for wake, what in changes if wake >= after and (before is None or wake < before)))
+
+
+def _cut_epochs(rows: list[dict[str, object]], size: int, reward: str, changes: list[tuple[int, str]]) -> list[Epoch]:
+    """Counted rows cut into epochs of size wakes, each holding the owner changes made from the last wake before it
+    up to its own last wake; the epoch still open holds every later change too."""
+    epochs, after = [], (_whole(rows[0].get("wake")) or 0) - 1
+    for start in range(0, len(rows), size):
+        epoch = _epoch(rows[start:start + size], reward)
+        epochs.append(replace(epoch, owner=_owner_in(changes, after, epoch.last_wake if epoch.wakes == size else None)))
+        after = epoch.last_wake
+    return epochs
 
 
 def measure(paths: Paths, settings: Settings) -> Gauge:
@@ -227,11 +238,12 @@ def measure(paths: Paths, settings: Settings) -> Gauge:
         rows = [row for row in rows if (_whole(row.get("wake")) or 0) >= anchor]
     if not rows:
         return Gauge(size, (), None)
-    gains = _ledger_gains(paths, settings, len(rows))
-    epochs = [_epoch(rows[start:start + size], gains) for start in range(0, len(rows), size)]
+    changes = owner_changes(paths, settings.storage.jsonl_max_bytes)
+    epochs = _cut_epochs(rows, size, settings.steer.reward, changes)
     if epochs[-1].wakes < size:
         return Gauge(size, tuple(epochs[:-1]), epochs[-1])
-    return Gauge(size, tuple(epochs), Epoch((_whole(rows[-1].get("wake")) or 0) + 1, 0, 0.0, 0))
+    last = epochs[-1].last_wake
+    return Gauge(size, tuple(epochs), Epoch(last + 1, 0, 0.0, 0, last, _owner_in(changes, last, None)))
 
 
 def _keep_anchor(paths: Paths, gauge: Gauge) -> None:
@@ -251,7 +263,7 @@ def gauge_note(paths: Paths, settings: Settings) -> str:
         gauge = measure(paths, settings)
         _keep_anchor(paths, gauge)
     except Exception:  # the gauge is information only: it must never cost a wake
-        log.exception("the RSI gauge could not be counted: this wake's note goes without it. Check state/history.jsonl, "
-                      "state/%s and state/%s", YIELD_LEDGER, ANCHOR_FILE)
+        log.exception("the RSI gauge could not be counted: this wake's note goes without it. Check state/history.jsonl "
+                      "and state/%s", ANCHOR_FILE)
         return ""
     return gauge.text()

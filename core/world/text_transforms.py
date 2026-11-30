@@ -34,6 +34,7 @@ PROBES = 24
 MIN_FIRES = 3  # probes on which every rule must fire and change the text
 MAX_DRAWS = 200
 REPAIR_ROUNDS = 12
+TOP_LEVEL = 69  # proven (P-56): 140 seeds draw here; at 72 one of 40 found no spec whose every rule fires
 
 
 @dataclass(frozen=True)
@@ -709,4 +710,5 @@ FAMILY: FamilyDef[TextSpec] = FamilyDef(
     make_input=make_input,
     reference=reference,
     difficulty=difficulty,
+    top_level=TOP_LEVEL,
 )

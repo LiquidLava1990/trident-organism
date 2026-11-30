@@ -11,7 +11,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, replace
 
-from core.world.engine import FamilyDef, JsonValue
+from core.world.engine import PROBED_TO, FamilyDef, JsonValue
 
 SYLLABLES = ("ar", "be", "co", "di", "en", "fu", "ga", "ho", "il", "jo", "ku", "lo", "ma", "ne", "or", "pu")
 GUARD_OPS = ("<", ">", "=", "!=", "even", "odd")
@@ -287,4 +287,5 @@ FAMILY: FamilyDef[MachineSpec] = FamilyDef(
     make_input=make_input,
     reference=reference,
     difficulty=difficulty,
+    top_level=PROBED_TO,  # proven: structure rises every 3 levels and the reference stays far inside the time limit
 )

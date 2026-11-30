@@ -1,7 +1,7 @@
 """Part 4 proof: the REAL runner loop for 40 wakes with a fake model and a scripted fake Driver, everything on.
 
 It shows loops chosen by drives and yield, a study wake feeding hunger, a missed prediction opening a why question,
-an exam that passes and raises a level, a reserved exam recorded as novelty, a tune applied then undone, a Driver
+an exam that passes and raises a level, a reserved exam recorded as novelty, a tune applied then judged, a Driver
 direction at the top of the next context, an alarm opening and clearing, quarantine status and speed numbers, and
 a crash in the middle of a wake after which a new runner continues from saved state. Under 3 minutes."""
 
@@ -199,7 +199,7 @@ class EndToEndTests(unittest.TestCase):
 
     def _world(self, paths: object, history: list[dict[str, object]]) -> None:
         status = world_status(paths)  # type: ignore[arg-type]
-        self.assertGreater(status["level_total"], len(status["families"]), status)  # type: ignore[arg-type, operator]
+        self.assertTrue(any(row["level"] > 1 for row in status["families"].values()), status)  # type: ignore[union-attr, index, operator]
         self.assertGreaterEqual(status["novelty"]["meetings"], 1, status)  # type: ignore[index]
         self.assertEqual(status["novelty"]["first_meeting_pass_rate"], 1.0)  # type: ignore[index]
         self.assertTrue(any("rose to level" in str(row.get("exam", "")) for row in history), "a passed family rises (by 2 at full marks, P-50)")
@@ -207,7 +207,9 @@ class EndToEndTests(unittest.TestCase):
     def _tune(self, paths: object) -> None:
         lines = [json.loads(line) for line in (paths.state / "tuning.jsonl").read_text(encoding="utf-8").splitlines()]  # type: ignore[attr-defined]
         changes = [row for row in lines if row.get("option") == "journal_entries"]
-        self.assertEqual([row.get("who") or row.get("judged") for row in changes][:2], ["organism", "undone"], changes)
+        # P-57 F7: under steer.reward "world" a tune is judged over graded exams, and a journal length moves no exam
+        # result, so the exam-counted window keeps it (the wake-counted one undid it on the exam phase alone)
+        self.assertEqual([row.get("who") or row.get("judged") for row in changes][:2], ["organism", "kept"], changes)
 
     def _driver(self, client: E2EClient) -> None:
         self.assertTrue(client.driver_runs, "the Driver ran")

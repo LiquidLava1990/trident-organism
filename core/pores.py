@@ -51,7 +51,7 @@ from core.netio import (
 from core.referee import JsonlLog
 from core.settings import Paths, Settings, find_tool, read_permissions
 from core.tools import Fence, confine, opened_inside, tool_schema, writable_inside
-from core.vitals import SizeLedger
+from core.vitals import SizeLedger, add_to_name_set, read_name_set
 
 log = logging.getLogger("organism.pores")
 
@@ -148,6 +148,22 @@ LENT: dict[str, Lent] = {
     "rea": Lent("rea", REA_NAME, "the REA reverse engineering toolkit"),
 }
 WEB_ROLES = ("search", "scrape", "solver")
+
+
+WEB_INTAKE = "web:"  # an intake mark of a page read: this, then its address
+
+
+# ---------------------------------------------------------------- intake (P-57 F8)
+
+def record_intake(paths: Paths, mark: str) -> None:
+    """Note one piece of outside matter a pore brought in: a page read (WEB_INTAKE and its address) or a new entry in
+    downloads/. Only the pores write it, so nothing the organism writes itself counts as intake."""
+    add_to_name_set(paths.intake, [mark])
+
+
+def intake_marks(paths: Paths) -> frozenset[str]:
+    """Everything taken in from outside so far: the seeds ever opened and what the pores brought in."""
+    return frozenset(read_name_set(paths.seeds_read) | read_name_set(paths.intake))
 
 
 # ---------------------------------------------------------------- wrapping and small helpers
@@ -863,6 +879,7 @@ class Pores:
         url = self._check_url(_text(args, "url")).url
         answer = backend_call(self._backends["scrape"], "POST", "/crawl", timeout_s=self._timeout(), payload=crawl_payload(url))
         source, page = scraped_text(answer, url)
+        record_intake(self._paths, f"{WEB_INTAKE}{url}")
         return web_wrapped(source, page, self._cap())
 
     # ------------------------------------------------------------ downloads
@@ -896,6 +913,7 @@ class Pores:
             connection.close()
         self._sizes.record(relative, total)
         self._wrote()
+        record_intake(self._paths, relative)
         kind = response.getheader("Content-Type") or "unknown type"
         return f"saved {total} bytes ({kind}) from {final.url} to {relative}. Read it with read_file or your own code."
 
@@ -957,6 +975,7 @@ class Pores:
             if not clone.is_dir():
                 raise PoreFailure("git clone ended without making the repository folder; nothing was kept.")
             size = self._land(clone, target, relative)
+        record_intake(self._paths, relative)
         return f"cloned {checked.url} (latest commit only, no hooks, no submodules) into {relative} ({size} bytes)."
 
     def _run_git(self, command: list[str], scratch: Path, clone: Path, relative: str) -> None:
@@ -1120,7 +1139,10 @@ class Pores:
             return self._interact(action, args)
         if action not in BROWSER_READ:
             raise ToolRefused(f"unknown browser action {action!r}. Actions: {', '.join(BROWSER_READ + BROWSER_INTERACT)}.")
-        return web_wrapped(f"browser {action}", self._steps([self._read_command(action, args)]), self._cap())
+        output = self._steps([self._read_command(action, args)])
+        if action == "open":
+            record_intake(self._paths, f"{WEB_INTAKE}{_text(args, 'url')}")
+        return web_wrapped(f"browser {action}", output, self._cap())
 
     def _read_command(self, action: str, args: dict[str, object]) -> str:
         target = _text(args, "target", "")

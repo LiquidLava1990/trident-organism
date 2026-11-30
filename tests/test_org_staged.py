@@ -7,12 +7,12 @@ import unittest
 
 from test_org_exams import ExamBookCase, correct
 
-from core import world
+from core import exam_staged, world
 from core import dashboard_pages
 from core.agi_gauges import agi_gauges
 from core.exams import STAGED, world_status
 from core.vitals import read_state, write_state
-from core.world import STAGES, stage_of
+from core.world import STAGES, stage_of, staged_parts, staged_seed, stages_of
 
 WRONG = "def solve(x):\n    return []\n"
 
@@ -39,7 +39,7 @@ class ChainTests(ChainCase):
     def test_three_sittings_finish_a_chain_and_raise_the_level(self) -> None:
         tasks = [self.sit(wake) for wake in (10, 12, 15)]
         self.assertEqual([stage_of(int(task["seed"])) for task in tasks], [1, 2, 3])  # type: ignore[call-overload]
-        self.assertEqual(len({int(task["seed"]) // STAGES for task in tasks}), 1)  # type: ignore[call-overload]
+        self.assertEqual(len({staged_parts(int(task["seed"]))[0] for task in tasks}), 1)  # type: ignore[call-overload]
         staged = world_status(self.paths)["staged"]
         self.assertEqual((staged["level"], staged["part"], staged["best_wakes"]), (2, None, 6))  # type: ignore[index]
 
@@ -57,6 +57,54 @@ class ChainTests(ChainCase):
         staged = read_state(self.paths.state / "world.json")["staged"]
         self.assertIsNone(staged["chain"])
         self.assertEqual((staged["level"], staged["best_wakes"]), (1, 0))
+
+
+class HorizonTests(ChainCase):
+    """P-57 F9: the horizon is the parts a finished chain held, never the wakes between its sittings."""
+
+    def finish_a_chain(self, wakes: tuple[int, ...]) -> dict[str, object]:
+        for wake in wakes:
+            self.sit(wake)
+        return world_status(self.paths)["horizon"]  # type: ignore[return-value]
+
+    def test_a_new_chain_at_level_seven_has_five_parts(self) -> None:
+        data = read_state(self.paths.state / "world.json")
+        data["staged"] = {"level": 7, "chain": None, "best_wakes": 0}
+        write_state(self.paths.state / "world.json", data)
+        self.book.open_exam(10)
+        self.assertEqual(stages_of(int(self.staged_task()["seed"])), 5)  # type: ignore[call-overload]
+
+    def test_exam_spacing_leaves_the_horizon_unchanged(self) -> None:
+        close = self.finish_a_chain((10, 11, 12))
+        self.assertEqual(close["staged_parts"], 3)
+        self.setUp()
+        far = self.finish_a_chain((10, 40, 90))
+        self.assertEqual(far["staged_parts"], close["staged_parts"])
+        self.assertEqual((close["staged_wakes"], far["staged_wakes"]), (3, 81), "wakes are shown only as context")
+
+    def test_an_open_chain_started_before_p57_keeps_three_parts(self) -> None:
+        data = read_state(self.paths.state / "world.json")
+        data["staged"] = {"level": 7, "best_wakes": 0, "chain": {"base": 4, "part": 2, "level": 7, "prev": None, "first_wake": 3}}
+        write_state(self.paths.state / "world.json", data)
+        self.book.open_exam(10)
+        seed = int(self.staged_task()["seed"])  # type: ignore[call-overload]
+        self.assertEqual((seed, stages_of(seed)), (staged_seed(4, 2), 3))
+
+
+class StagedTopTests(unittest.TestCase):
+    def finish_chain_at(self, level: int) -> tuple[int, int]:
+        """(level after, levels risen) when the last part of a chain started at level passes."""
+        data: dict[str, object] = {"staged": {"level": level, "best_wakes": 0,
+                                              "chain": {"base": 0, "part": STAGES, "level": level, "first_wake": 1, "prev": None}}}
+        _, risen = exam_staged.settle(data, staged_seed(0, STAGES), True, "world/exam_9/x", 3)
+        return int(exam_staged.state(data)["level"]), risen  # type: ignore[call-overload]
+
+    def test_a_chain_finished_at_the_old_cap_still_rises(self) -> None:
+        self.assertEqual(self.finish_chain_at(30), (31, 1))
+
+    def test_a_chain_finished_at_the_proven_top_stays_there(self) -> None:
+        top = world.family_def(STAGED).top_level
+        self.assertEqual(self.finish_chain_at(top), (top, 0))
 
 
 class GaugeTests(unittest.TestCase):

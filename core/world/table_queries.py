@@ -14,7 +14,7 @@ import random
 from dataclasses import dataclass
 from functools import cmp_to_key
 
-from core.world.engine import FamilyDef, JsonValue, canonical
+from core.world.engine import PROBED_TO, FamilyDef, JsonValue, canonical
 
 WORDS = ("amber", "birch", "cedar", "delta", "ember", "flint", "grove", "haven", "iris", "jade",
          "kelp", "lumen", "maple", "north", "onyx", "pearl")
@@ -361,4 +361,5 @@ FAMILY: FamilyDef[TableSpec] = FamilyDef(
     make_input=make_input,
     reference=reference,
     difficulty=difficulty,
+    top_level=PROBED_TO,  # proven: structure rises every 3 levels and the reference stays far inside the time limit
 )

@@ -1,6 +1,6 @@
 """P-43: the core's own RSI gauge (core/templates/OBJECTIVE.md): fitness gained per unit of energy, per epoch.
 
-Gain per wake is core.loops.gain as the loop ledger recorded it, energy is tokens written (the history row); voided
+Gain per wake is core.loops.row_gain of its history row, energy is tokens written (the history row); voided
 wakes count for nothing; an epoch is the owner's steer.rsi_epoch_wakes counted wakes. Every wake's kernel facts carry
 one line on the rate and whether it rose, and the dashboard status carries the same gauge.
 """
@@ -14,6 +14,7 @@ import unittest
 from org_helpers import ScriptedClient, fast_settings, make_project, make_runner, temp_dir
 
 from core.loops import YIELD_LEDGER
+from core.owner_changes import CORE_PRINT_FILE, note_core_code, note_owner_change, owner_changes
 from core.referee import JsonlLog
 from core.rsi_gauge import ANCHOR_FILE, EPOCHS_KEPT, GAUGE_SECTION, gauge_note, measure
 from core.settings import OPTION_SPECS
@@ -29,20 +30,16 @@ class GaugeTestCase(unittest.TestCase):
         self.paths.state.mkdir(parents=True, exist_ok=True)
         self.settings = fast_settings(self.paths, steer={"rsi_epoch_wakes": 2})
         self.history = JsonlLog(self.paths.history, 5_000_000)
-        self.ledger = JsonlLog(self.paths.state / YIELD_LEDGER, 5_000_000)
         self.next_wake = 1
 
-    def wake(self, gain: float, tokens: int = 50_000, verdict: str = "KEPT", *, ledger: bool = True,
-             world_gain: float | None = None) -> None:
+    def wake(self, gain: float, tokens: int = 50_000, verdict: str = "KEPT", *, label: str = "", world: bool = True) -> None:
+        """One history row; world False writes a row of the old checks era, with no World gain in it."""
         number = self.next_wake
         self.next_wake += 1
-        row: dict[str, object] = {"wake": number, "verdict": verdict, "label": "", "tokens_out": tokens, "loop": "improve"}
-        if world_gain is not None:
-            row["world_gain"] = world_gain
+        row: dict[str, object] = {"wake": number, "verdict": verdict, "label": label, "tokens_out": tokens, "loop": "improve"}
+        if world:
+            row["world_gain"] = gain
         self.history.append(row)
-        if ledger and verdict != "VOIDED":
-            self.ledger.append({"wake": number, "loop": "improve", "verdict": verdict, "gain": gain})
-            self.ledger.append({"event": "notice", "text": "a loop notice between the rows"})
 
     def text(self) -> str:
         text = gauge_note(self.paths, self.settings)
@@ -94,10 +91,10 @@ class GaugeTextTests(GaugeTestCase):
         self.wake(1.0)
         self.assertIn("last epochs oldest first: 1.00, 2.00", self.text())
 
-    def test_a_wake_missing_from_the_loop_ledger_counts_its_verdict(self) -> None:
+    def test_a_reverted_wake_counts_its_verdict(self) -> None:
         self.wake(1.0)
-        self.wake(0.0, verdict="REVERTED", ledger=False)
-        self.assertIn("first epoch 0.00", self.text(), "a reverted wake gains -1 by core.loops.gain")
+        self.wake(0.0, verdict="REVERTED")
+        self.assertIn("first epoch 0.00", self.text(), "a reverted wake gains -1 by core.loops.row_gain")
 
     def test_an_epoch_that_wrote_no_tokens_has_no_rate(self) -> None:
         for _ in range(4):
@@ -109,10 +106,10 @@ class RewardEraTests(GaugeTestCase):
     """P-54: epochs graded under the old checks rule are never compared with World-paid ones."""
 
     def old_then_world(self) -> None:
-        for gain in (3.0, 3.0, 3.0, 3.0, 3.0):  # checks rule: rows without world_gain, rich in self-written check gains
-            self.wake(gain)
+        for _ in range(5):  # checks rule: rows without world_gain, every one BETTER by a self-written check
+            self.wake(0.0, label="BETTER", world=False)
         for gain in (0.5, 0.5, 1.0, 1.0, 0.5):
-            self.wake(gain, world_gain=gain)
+            self.wake(gain)
 
     def test_under_the_world_rule_only_world_paid_wakes_are_counted(self) -> None:
         self.old_then_world()
@@ -136,7 +133,80 @@ class RewardEraTests(GaugeTestCase):
     def test_under_the_checks_rule_every_wake_is_still_counted(self) -> None:
         self.settings = fast_settings(self.paths, steer={"rsi_epoch_wakes": 2, "reward": "checks"})
         self.old_then_world()
-        self.assertIn("last epochs oldest first: 6.00, 6.00, 3.50, 1.50, 1.50", self.text())
+        self.assertIn("last epochs oldest first: 2.00, 2.00, 1.00, 0.00, 0.00", self.text())
+
+
+class ExamCadenceTests(GaugeTestCase):
+    """P-57 F3: a wake's gain is the World gain its history row holds, never the loop ledger's retained share, so the
+    exam cadence (exam_every, which the organism tunes) cannot raise the measured rate with no learning."""
+
+    def cadence(self, exams: int, each: float) -> float:
+        """One epoch of 10 wakes holding `exams` evenly spaced exams of World gain `each`; the ledger keeps what
+        LoopBook keeps, the exam's share after passing the rest on to the wakes since the last exam."""
+        self.paths = make_project(temp_dir(self) / f"cadence{exams}")
+        self.paths.state.mkdir(parents=True, exist_ok=True)
+        self.settings = fast_settings(self.paths, steer={"rsi_epoch_wakes": 10})
+        self.history = JsonlLog(self.paths.history, 5_000_000)
+        self.ledger = JsonlLog(self.paths.state / YIELD_LEDGER, 5_000_000)
+        spacing = 10 // exams
+        for number in range(1, 11):
+            paid = each if number % spacing == 0 else 0.0
+            self.history.append({"wake": number, "verdict": "KEPT", "label": "", "tokens_out": 50_000,
+                                 "loop": "exam" if paid else "improve", "world_gain": paid})
+            self.ledger.append({"wake": number, "loop": "improve", "verdict": "KEPT", "gain": paid / spacing})
+        return measure(self.paths, self.settings).closed[0].gain
+
+    def test_exam_every_5_and_every_1_with_the_same_world_gains_give_the_same_epoch_gain(self) -> None:
+        self.assertAlmostEqual(self.cadence(2, 1.0), 2.0)
+        self.assertAlmostEqual(self.cadence(10, 0.2), 2.0)
+
+
+class OwnerChangeTests(GaugeTestCase):
+    """P-57 F11: OBJECTIVE says gains from an owner change do not count, so an epoch holding one is flagged, breaks the
+    streak and is named in the line."""
+
+    def owner_change_at(self, wake: int, what: str) -> None:
+        self.paths.status_file.write_text(json.dumps({"wake": wake}), encoding="utf-8")
+        note_owner_change(self.paths, 5_000_000, what)
+
+    def test_an_owner_option_change_inside_an_epoch_breaks_a_five_rise_streak_and_is_named(self) -> None:
+        for gain in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0):
+            self.wake(gain)
+            self.wake(gain)
+        self.assertIn("Risen 5 epochs in a row", self.text())
+        self.paths.history.unlink()
+        self.next_wake = 1
+        for gain in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0):
+            if gain == 2.5:
+                self.owner_change_at(self.next_wake - 1, "options set: exam_every")
+            self.wake(gain)
+            self.wake(gain)
+        text = self.text()
+        self.assertNotIn("Risen 5 epochs in a row", text)
+        self.assertIn("Rising 1 epoch in a row", text, "the epoch after the change rises, the changed one does not count")
+        self.assertIn("owner change", text)
+        self.assertIn("from wake 9 (options set: exam_every)", text)
+
+    def test_a_change_after_an_epochs_last_wake_flags_the_next_epoch(self) -> None:
+        for gain in (1.0, 1.0, 2.0):
+            self.wake(gain)
+        self.owner_change_at(2, "options set: wake_interval_s")
+        gauge = measure(self.paths, self.settings)
+        self.assertEqual(gauge.closed[0].owner, ())
+        self.assertEqual(gauge.current.owner if gauge.current else (), ("options set: wake_interval_s",))
+
+    def test_the_core_code_changing_between_two_starts_is_an_owner_change(self) -> None:
+        self.paths.status_file.write_text(json.dumps({"wake": 4}), encoding="utf-8")
+        self.assertFalse(note_core_code(self.paths, 5_000_000), "the first start only remembers the code")
+        self.assertFalse(note_core_code(self.paths, 5_000_000), "the same code is no change")
+        (self.paths.core / "extra.py").write_text("X = 1\n", encoding="utf-8")
+        self.assertTrue(note_core_code(self.paths, 5_000_000))
+        self.assertEqual(owner_changes(self.paths, 5_000_000), [(4, "the core code changed")])
+
+    def test_every_runner_start_compares_the_core_code(self) -> None:
+        runner = make_runner(self, ScriptedClient())
+        self.assertEqual(runner.loop(0), 0)
+        self.assertTrue((runner.paths.state / CORE_PRINT_FILE).is_file())
 
 
 class AnchorTests(GaugeTestCase):

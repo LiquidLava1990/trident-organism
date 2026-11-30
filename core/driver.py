@@ -52,6 +52,7 @@ from core.speed import LaneUse, Pace, SpeedMeter, record_driver, record_wake, sp
 from core.stones import StoneError, Stones, energy_of, stones_of
 from core.tools import read_body_text, write_inside
 from core.vitals import unread_inbox
+from core.world_saturation import SATURATED_TEXT, world_saturated
 
 if TYPE_CHECKING:
     from core.wake import Organism
@@ -449,7 +450,9 @@ class Interventions:
 
 @dataclass(frozen=True)
 class WakeFacts:
-    """One finished wake as the Driver judges by it: its gain and its speed."""
+    """One finished wake as the Driver judges by it: its gain and its speed. graded: whether its gain is a verdict now
+    (P-57 F7): under the World reward only a wake whose exams were graded, or one that failed or was reverted; any
+    other wake is paid later."""
 
     wake: int
     verdict: str
@@ -459,6 +462,7 @@ class WakeFacts:
     tokens_out: int
     lanes_peak: int
     lanes_allowed: int
+    graded: bool = True
 
 
 def _passing(value: object) -> int:
@@ -650,8 +654,9 @@ def describe_entry(row: dict[str, object]) -> str:
     if row.get("kind") in ("refused", "skipped"):
         return f"{head}. {row.get('result') or row.get('problem')}"
     undone = f" Undone: {row.get('undone')}" if row.get("undone") else ""
-    return (f"{head}. Followed by gain {row.get('gain')} over {row.get('wakes')} wakes ({row.get('gain_per_wake')} per wake against "
-            f"{row.get('baseline')} before), {row.get('tokens_per_second')} tokens per second.{undone}")
+    graded = f", {row.get('graded')} of them graded" if row.get("graded") is not None and row.get("graded") != row.get("wakes") else ""
+    return (f"{head}. Followed by gain {row.get('gain')} over {row.get('wakes')} wakes{graded} ({row.get('gain_per_wake')} per "
+            f"graded wake against {row.get('baseline')} before), {row.get('tokens_per_second')} tokens per second.{undone}")
 
 
 # ---------------------------------------------------------------- the Driver
@@ -687,7 +692,7 @@ class Driver:
         still_open = []
         for entry in store.rows(WINDOWS_FILE):
             entry = _add_wake(entry, facts)
-            if int(_number(entry.get("wakes"))) >= int(_number(entry.get("window"), 1)):
+            if int(_number(entry.get("graded"))) >= int(_number(entry.get("window"), 1)):
                 self._close(entry, facts.wake)
             else:
                 still_open.append(entry)
@@ -755,10 +760,12 @@ class Driver:
         return f"the last {FLAT_DIRECTIONS} Driver directions (after wakes {wakes}) were each followed by no gain"
 
     def _close(self, entry: dict[str, object], wake: int) -> None:
+        """Log a full window: gain per graded wake (every wake under "checks", each graded exam under the World
+        reward), speed per wake; an intervention whose gain per graded wake fell below its baseline is undone."""
         wakes = max(1, int(_number(entry.get("wakes"))))
         seconds = _number(entry.get("seconds"))
         closed = entry | {
-            "closed_wake": wake, "gain_per_wake": round(_number(entry.get("gain")) / wakes, 4),
+            "closed_wake": wake, "gain_per_wake": round(_number(entry.get("gain")) / max(1, int(_number(entry.get("graded")))), 4),
             "seconds_per_wake": round(seconds / wakes, 1),
             "tokens_per_second": round(_number(entry.get("tokens_out")) / seconds, 2) if seconds > 0 else None,
         }
@@ -933,8 +940,9 @@ class Driver:
                 "wakes": 0, "gain": 0.0, "seconds": 0.0, "tokens_out": 0, "calls": 0} | extra
 
     def _baseline(self) -> float:
-        """Gain per wake over the window before now: what an intervention must not fall below."""
-        recent = self.store.rows(RECENT_FILE)[-self._settings.steer.driver_every:]
+        """Gain per graded wake over the last driver_every graded wakes: what an intervention must not fall below."""
+        graded = [row for row in self.store.rows(RECENT_FILE) if row.get("graded", True)]
+        recent = graded[-self._settings.steer.driver_every:]
         return round(sum(_number(row.get("gain")) for row in recent) / len(recent), 4) if recent else 0.0
 
     def _save_road(self, road: tuple[Milestone, ...], wake: int) -> None:
@@ -973,8 +981,10 @@ def _repair_messages(answer: str, problem: str, next_try: int) -> list[dict[str,
 
 
 def _add_wake(entry: dict[str, object], facts: WakeFacts) -> dict[str, object]:
+    """One wake into an open window: its speed always, its gain only when graded (WakeFacts.graded)."""
     return entry | {
-        "wakes": int(_number(entry.get("wakes"))) + 1, "gain": round(_number(entry.get("gain")) + facts.gain, 4),
+        "wakes": int(_number(entry.get("wakes"))) + 1, "graded": int(_number(entry.get("graded"))) + int(facts.graded),
+        "gain": round(_number(entry.get("gain")) + (facts.gain if facts.graded else 0.0), 4),
         "seconds": round(_number(entry.get("seconds")) + facts.seconds, 3),
         "tokens_out": int(_number(entry.get("tokens_out"))) + facts.tokens_out,
         "calls": int(_number(entry.get("calls"))) + facts.model_calls,
@@ -1003,17 +1013,24 @@ class Steering:
             self.run_driver(reason, number)
 
     def _stones(self, number: int, result: object | None, opened: list[str]) -> None:
-        """Archive a finished wake; a flat alarm that just opened starts the next wake from a stone."""
+        """Archive a finished wake; the flat alarm that just opened starts the next wake from a stone, unless the World
+        is saturated (core.world_saturation): then the measure ran out, not the organism, and the body stays. The
+        Driver's own flat alarm never does (P-57 F5): it is about 15 wakes at any plateau, and DESIGN 6c sends it to the
+        owner, never to a rollback of kept work."""
         if not self._org.settings.steer.stones:
             return
         book = stones_of(self._org)  # type: ignore[arg-type]
         if isinstance(result, WakeOutcome):
             book.record(number, result.kept, gain(result), energy_of(result))
-        if FLAT in opened or DRIVER_FLAT in opened:
-            try:
-                book.restart(number, "the flat alarm opened")
-            except StoneError as error:
-                log.info("no restart from a stone: %s", error)
+        if FLAT not in opened:
+            return
+        if world_saturated(self._org.paths.state, self._org.settings):
+            log.info("no restart from a stone: %s", SATURATED_TEXT)
+            return
+        try:
+            book.restart(number, "the flat alarm opened")
+        except StoneError as error:
+            log.info("no restart from a stone: %s", error)
 
     def at_epoch_end(self, epoch: int, wake: int) -> None:
         """The epoch-end Driver run (phase 5 calls this when an epoch closes)."""
@@ -1040,8 +1057,10 @@ class Steering:
         peak = self._lanes_peak(number)
         record_wake(self._speed.log, number, tally, seconds, LaneUse(peak, pool.cap))
         verdict = str(getattr(result, "verdict", "FAILED")) if result is not None else "FAILED"
-        gained = wake_gain(result, self._org.settings.steer.reward)
-        return WakeFacts(number, verdict, gained, seconds, tally.calls, tally.tokens_out, peak, pool.cap)
+        reward = self._org.settings.steer.reward
+        gained = wake_gain(result, reward)
+        graded = reward == REWARD_CHECKS or verdict in NOT_KEPT or bool(getattr(result, "world", ())) or bool(getattr(result, "exam", ""))
+        return WakeFacts(number, verdict, gained, seconds, tally.calls, tally.tokens_out, peak, pool.cap, graded)
 
 
 def _guarded[T](what: str, step: Callable[[], T]) -> T | None:
@@ -1060,7 +1079,7 @@ def _road_position(milestones: list[dict[str, object]]) -> str:
     met = sum(row.get("state") == "met" for row in milestones)
     current = next((row for row in milestones if row.get("state") == "open"), None)
     at = f"working on: {current.get('target')}" if current else "no open milestone: a replan is due"
-    return f"{met} of {len(milestones)} milestones met; {at}"
+    return f"{met} of {len(milestones)} milestones claimed met by the Driver (its own word, not checked by the core); {at}"
 
 
 def driver_panel(paths: Paths, max_bytes: int) -> dict[str, object]:

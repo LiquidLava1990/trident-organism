@@ -1,8 +1,9 @@
-"""Family staged_build: one list pipeline that arrives in 3 parts on 3 sittings of this family.
+"""Family staged_build: one list pipeline that arrives in parts, one part on each sitting of this family.
 
-Per chain (a seed base): the full rule list. A part adds the next third of the rules to the end of the
-pipeline. Part N is graded on rules 1 to N, so a solution that only handles the new rules fails. The level
-sets the length of the pipeline (one more rule every 3 levels), the rules and their order.
+Per chain (a seed base): the full rule list. A chain has STAGES parts at levels 1 to 3 and one more every 3 levels
+(engine.stages_for; the seed says how many). A part adds the next share of the rules to the end of the pipeline. Part
+N is graded on rules 1 to N, so a solution that only handles the new rules fails. The level sets the length of the
+pipeline (one more rule every 3 levels, so never fewer rules than parts), the rules and their order.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import random
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from core.world.engine import STAGES, FamilyDef, JsonValue
+from core.world.engine import PROBED_TO, STAGES, FamilyDef, JsonValue
 
 type Rule = tuple[str, int]
 
@@ -41,10 +42,11 @@ WORDS = {
 class Spec:
     rules: tuple[Rule, ...]
     part: int = 1
+    stages: int = STAGES
 
     def shown(self) -> int:
-        """How many rules the statement of this part states: the first third, two thirds, then all."""
-        return -(-len(self.rules) * self.part // STAGES)
+        """How many rules the statement of this part states: its share of them, all at the last part."""
+        return -(-len(self.rules) * self.part // self.stages)
 
 
 def build_spec(rng: random.Random, level: int) -> Spec:
@@ -53,15 +55,16 @@ def build_spec(rng: random.Random, level: int) -> Spec:
     return Spec(tuple((kind, rng.randint(*PARAMS[kind])) for kind in kinds))
 
 
-def with_part(spec: Spec, part: int) -> Spec:
-    return replace(spec, part=part)
+def with_part(spec: Spec, part: int, stages: int) -> Spec:
+    return replace(spec, part=part, stages=stages)
 
 
 def describe(spec: Spec) -> str:
     lines = [f"{index}. {WORDS[kind].format(arg)} (part {_part_of(spec, index)})"
              for index, (kind, arg) in enumerate(spec.rules[:spec.shown()], start=1)]
     return "\n".join([
-        f"This task comes in {STAGES} parts, one on each of {STAGES} sittings of this family. This is part {spec.part} of {STAGES}.",
+        f"This task comes in {spec.stages} parts, one on each of {spec.stages} sittings of this family. This is part "
+        f"{spec.part} of {spec.stages}.",
         "Each part adds rules to the end of the list below, and the hidden cases test every rule listed, parts 1 to "
         f"{spec.part}. If `previous_solution.py` is beside this file it is your last solution: start from it and extend it.",
         "",
@@ -73,7 +76,7 @@ def describe(spec: Spec) -> str:
 
 def _part_of(spec: Spec, index: int) -> int:
     """The part that first states rule number `index` (counting from 1)."""
-    return next(part for part in range(1, STAGES + 1) if index <= replace(spec, part=part).shown())
+    return next(part for part in range(1, spec.stages + 1) if index <= replace(spec, part=part).shown())
 
 
 def make_input(spec: Spec, rng: random.Random) -> JsonValue:
@@ -90,4 +93,5 @@ def reference(spec: Spec, x: JsonValue) -> JsonValue:
 FAMILY: FamilyDef[Spec] = FamilyDef(
     name=NAME, title="Staged build", build_spec=build_spec, describe=describe, make_input=make_input,
     reference=reference, difficulty=lambda spec: float(len(spec.rules)), with_part=with_part, reserved=True,
+    top_level=PROBED_TO,  # proven: structure rises every 3 levels and the reference stays far inside the time limit
 )

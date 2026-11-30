@@ -20,7 +20,7 @@ except ImportError:  # discovered as a top-level module
 from core.world.engine import FamilyDef, JsonValue, build_spec, canonical, example_inputs  # noqa: E402
 
 world = support.world
-TOP_LEVEL = 30
+DENSE_TOP = 30  # every level is checked up to here; tests/world/test_world_tops.py samples above it to each top
 STRUCTURE_SEEDS = range(4)
 RESERVED = {"program_repair", "rule_induction", "scheduling", "staged_build", *BREADTH}
 
@@ -48,7 +48,7 @@ STRUCTURE: dict[str, Callable[[object], int]] = {
     "rule_induction": lambda s: _count(s.steps),  # type: ignore[attr-defined]
     "scheduling": lambda s: _count(s.features) + s.edges,  # type: ignore[attr-defined]
     "staged_build": lambda s: _count(s.rules),  # type: ignore[attr-defined]
-    "stack_lang": lambda s: _count(s.names) + s.nesting,  # type: ignore[attr-defined]
+    "stack_lang": lambda s: _count(s.names) + s.nesting + _count(s.macros),  # type: ignore[attr-defined]
     "state_machine": lambda s: (_count(s.states) + _count(s.events) + _count(s.variables)  # type: ignore[attr-defined]
                                 + sum(1 for r in s.rules if r.state == "") + (1 if s.timeout else 0)),  # type: ignore[attr-defined]
     "step_simulation": lambda s: s.structure(),  # type: ignore[attr-defined]
@@ -60,10 +60,10 @@ STRUCTURE: dict[str, Callable[[object], int]] = {
 
 
 def structure_by_level(name: str) -> list[int]:
-    """The smallest structural size over several seeds, for levels 1..TOP_LEVEL."""
+    """The smallest structural size over several seeds, for levels 1..DENSE_TOP."""
     definition = world.family_def(name)
     return [min(STRUCTURE[name](build_spec(definition, level, seed)) for seed in STRUCTURE_SEEDS)
-            for level in range(1, TOP_LEVEL + 1)]
+            for level in range(1, DENSE_TOP + 1)]
 
 
 class StructureGrows(unittest.TestCase):
@@ -74,9 +74,9 @@ class StructureGrows(unittest.TestCase):
         for name in world.families():
             with self.subTest(family=name):
                 sizes = structure_by_level(name)
-                for level in range(1, TOP_LEVEL):
+                for level in range(1, DENSE_TOP):
                     self.assertLessEqual(sizes[level - 1], sizes[level], f"drops at level {level + 1}: {sizes}")
-                for level in range(1, TOP_LEVEL - 2):
+                for level in range(1, DENSE_TOP - 2):
                     self.assertLess(sizes[level - 1], sizes[level + 2], f"flat from level {level} to {level + 3}: {sizes}")
 
 

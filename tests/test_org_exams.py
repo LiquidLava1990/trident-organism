@@ -23,7 +23,7 @@ from test_org_integrity_helpers import make_junction
 from core import exams as exams_module
 from core import world
 from core.exams import (
-    EXAMS_KEPT, FAMILIES_PER_EXAM, RELIABILITY_RUNS, RUN_MARGIN_S, START_PROBE, TOP_LEVEL, ExamBook, world_status,
+    EXAMS_KEPT, FAMILIES_PER_EXAM, RELIABILITY_RUNS, RUN_MARGIN_S, START_PROBE, ExamBook, world_status,
 )
 from core.lanes import ABSENT_SHARE, ABSENT_STEPS, mind_absent
 from core.llm import ModelNodeSilent
@@ -127,14 +127,15 @@ class GradingTests(ExamBookCase):
         self.sit_round(correct)
         self.assertEqual(set(self.book.levels().values()), {2})
 
-    def test_the_jump_stops_at_the_top_level(self) -> None:
+    def test_the_jump_stops_at_each_familys_own_top_level(self) -> None:
         self.sit_round(CRASH)
         data = read_state(self.paths.state / exams_module.WORLD_STATE)
-        for row in data["families"].values():  # type: ignore[union-attr]
-            row.update(level=TOP_LEVEL - 1, attempts=0)  # type: ignore[union-attr]
+        tops = {name: world.family_def(name).top_level for name in world.families("practice")}
+        for name, row in data["families"].items():  # type: ignore[union-attr]
+            row.update(level=tops[name] - 1, attempts=0)  # type: ignore[union-attr]
         write_state(self.paths.state / exams_module.WORLD_STATE, data)
         self.sit_round(correct)
-        self.assertEqual(set(self.book.levels().values()), {TOP_LEVEL})
+        self.assertEqual(self.book.levels(), tops)
         last = self.book.take_gains()[-len(world.families("practice")):]
         self.assertTrue(all(result.levels_risen == 1 and result.full_marks for result in last))
 
@@ -192,14 +193,35 @@ class WorldGainTests(ExamBookCase):
                         "a first exam at a level has nothing to compare with")
         self.sit_round(correct)
         nearer = self.book.take_gains()
-        self.assertTrue(all(result.share_change == 1.0 and result.levels_risen == 0 for result in nearer), nearer)
+        # pay reads cases above each exam's constant baseline (graded nonces are secret, so baselines differ by draw):
+        # a fail then full marks is paid exactly the rate over both exams, above-baseline cases passed of those above it
+        rows = self.book._families(self.book._load())
+        self.assertEqual({result.family: result.share_change for result in nearer},
+                         {name: round(int(row["rate_passed"]) / int(row["rate_total"]), 3) for name, row in rows.items()})  # type: ignore[call-overload]
+        self.assertTrue(all(0.0 < result.share_change < 1.0 and result.levels_risen == 0 for result in nearer), nearer)
         self.assertEqual(self.book.take_gains(), (), "taken once")
 
     def test_a_share_gain_is_paid_only_above_the_best_at_that_level(self) -> None:
-        row: dict[str, object] = {}
-        paid = [exams_module._share_change(row, 4, share) for share in (0.5, 1.0, 0.5, 1.0)]
-        self.assertEqual(sum(paid), 0.5, "tanking one exam and acing the next is never paid twice")
-        self.assertEqual(exams_module._share_change(row, 5, 0.4), 0.0, "a new level starts its own best")
+        row: dict[str, object] = {"cases_passed": 0, "cases_total": 0}
+        paid = [self.counted(row, 4, passed) for passed in (5, 10, 5, 10)]
+        self.assertEqual(round(sum(paid), 3), 0.25, "the pass rate at the level, all exams there counted: tanking one is never paid back")
+        self.assertEqual(self.counted({"cases_passed": 0, "cases_total": 0} | {"best_rate": 0.9, "rate_level": 4}, 5, 4), 0.0,
+                         "a new level starts its own best")
+
+    def test_a_stored_result_keeps_its_novel_share_and_credit_key(self) -> None:
+        stored = exams_module._family_gain({"family": "codec", "novel_share": 0.5, "credit_key": "novelty"})
+        self.assertEqual((stored.novel_share, stored.credit_key), (0.5, "novelty"))
+
+    @staticmethod
+    def counted(row: dict[str, object], level: int, passed: int, total: int = 10) -> float:
+        row.update(cases_passed=int(row["cases_passed"]) + passed, cases_total=int(row["cases_total"]) + total)  # type: ignore[call-overload]
+        return exams_module._rate_change(row, level)
+
+    def test_sampling_noise_at_one_skill_is_barely_paid(self) -> None:
+        """P-57 N6: the most of repeated draws climbs with no skill change; the pass rate over every draw does not."""
+        row: dict[str, object] = {"cases_passed": 0, "cases_total": 0}
+        paid = sum(self.counted(row, 3, passed) for passed in (5, 6, 4, 7, 5))
+        self.assertAlmostEqual(paid, 0.05, places=3)
 
     def test_a_level_rise_is_paid_and_each_exam_records_its_share(self) -> None:
         self.sit_round(CRASH)
@@ -302,7 +324,7 @@ class ReservedTests(ExamBookCase):
         status = world_status(self.paths)
         self.assertEqual(status["novelty"], {"meetings": FAMILIES_PER_EXAM, "first_meeting_pass_rate": 1.0})
         self.assertEqual(status["reliability"]["runs"], FAMILIES_PER_EXAM * RELIABILITY_RUNS)  # type: ignore[index]
-        self.assertEqual(self.book.levels(), levels, "reserved tasks never change practice levels")
+        self.assertEqual({name: self.book.levels()[name] for name in levels}, levels, "reserved tasks never move a practice level")
 
 
 class NoChanceTests(ExamBookCase):

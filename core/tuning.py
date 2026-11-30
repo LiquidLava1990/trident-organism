@@ -21,14 +21,15 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from core.errors import OptionError, ToolRefused
-from core.loops import gain
-from core.outcome import WakeOutcome
+from core.loops import gain, world_gain
+from core.outcome import NOVELTY_CREDIT, WakeOutcome
 from core.cortex_host import CORTEX, PolicyHost
 from core.lanes import mind_absent
 from core.referee import JsonlLog
 from core.selfapply import OPTION_MOVES_FILE, LiveRecord
 from core.settings import (
-    OPTION_SPECS, REASONING_OFF, Paths, Settings, current_options, load_settings, read_options, reset_option, write_options,
+    OPTION_SPECS, REASONING_OFF, REWARD_CHECKS, Paths, Settings, current_options, load_settings, read_options, reset_option,
+    write_options,
 )
 from core.tools import write_inside
 from core.vitals import counted_rows, read_state, write_state
@@ -65,6 +66,8 @@ SELF_TUNED = ("max_steps", "wake_timeout_s", "lane_max_steps", "lane_timeout_s",
 # The history keys the cortex's self_tune reads: only these go into its input, so the line stays small.
 RECORD_KEYS = ("steps", "end_reason", "wall_s", "lanes", "lanes_timed_out", "lanes_step_limit", "lane_seconds_max",
                "lane_steps_finished_max", "lane_seconds_finished_max")
+# The owner's caps on what self-tuning may move an option to (P-57 F1): the loops setting holding each cap.
+SELF_TUNE_CAPS = {"wake_interval_s": "selftune_interval_max_s", "exam_every": "selftune_exam_every_max"}
 LESSONS_FILE = "memory/lessons.md"
 
 
@@ -88,6 +91,20 @@ def _mean(values: list[float]) -> float:
 def _count(record: dict[str, object], key: str) -> float:
     value = record.get(key)
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+
+def _recent_entry(outcome: WakeOutcome, value: float) -> dict[str, object]:
+    """One wake as self-tuning reads it (P-57 F1). Under the World reward only a wake whose exams were graded is
+    "graded" (its gain is a verdict now; any other wake is paid later), and "practice_gain" is what its practice results
+    paid, None when it graded none: a novelty sitting never moves a practice level, so it says nothing of the exam
+    cadence. Under "checks" every wake is graded and there is no practice_gain: the levels before and after speak."""
+    entry: dict[str, object] = {"loop": outcome.loop, "verdict": outcome.verdict, "gain": value,
+                                "before": outcome.world_level_before, "after": outcome.world_level_after}
+    if outcome.reward == REWARD_CHECKS:
+        return entry | {"full": bool(outcome.world) and all(result.full_marks for result in outcome.world), "graded": True}
+    practice = [result for result in outcome.world if result.credit_key != NOVELTY_CREDIT]
+    return entry | {"full": bool(practice) and all(result.full_marks for result in practice), "graded": bool(outcome.world),
+                    "practice_gain": world_gain(practice) if practice else None}
 
 
 @dataclass(frozen=True)
@@ -160,7 +177,12 @@ class Tuning:
             return f"{option} moved from {old} to {new}: {reason.strip()}"
         window = self._settings().loops.tune_window
         return (f"{option} set from {old} to {new}; it applies from the next wake. It is judged over the next {window} "
-                "wakes: if yield falls, the core puts it back and writes the lesson.")
+                f"{self._unit()}s: if yield falls, the core puts it back and writes the lesson.")
+
+    def _unit(self) -> str:
+        """What a judgement window counts (P-57 F7): graded exams under the World reward, where only they pay; wakes
+        under "checks"."""
+        return "wake" if self._settings().steer.reward == REWARD_CHECKS else "graded exam"
 
     def _remember(self, data: dict[str, object], change: Change, stored: dict[str, object]) -> None:
         """Record the change; a change by the organism or the Driver waits to be judged over the next wakes."""
@@ -179,18 +201,24 @@ class Tuning:
     # ------------------------------------------------------------ judging what followed
 
     def judge(self, outcome: WakeOutcome) -> None:
-        """Count this wake's gain toward every pending tune; undo a tune whose window closed with lower yield."""
+        """Count this wake's gain toward every pending tune; undo a tune whose window closed with lower yield. Under
+        the World reward only a graded practice exam counts, with what its practice results paid, and a failed or
+        reverted wake with its -1 (P-57 F7): any other wake is paid later, so a window of wakes would judge exam phase,
+        not the tune."""
         value = gain(outcome)
+        entry = _recent_entry(outcome, value)
+        counted = value if outcome.reward == REWARD_CHECKS or not outcome.kept else entry["practice_gain"]
         with self._lock:
             data = self._load()
             data["wake"] = outcome.wake_number
-            data["gains"] = [*data["gains"], value][-GAIN_WINDOW:]  # type: ignore[misc]
-            full = bool(outcome.world) and all(result.full_marks for result in outcome.world)
-            data["recent"] = [*data["recent"], {"loop": outcome.loop, "verdict": outcome.verdict, "gain": value, "full": full,  # type: ignore[misc]
-                                                "before": outcome.world_level_before, "after": outcome.world_level_after}][-GAIN_WINDOW:]
+            data["recent"] = [*data["recent"], entry][-GAIN_WINDOW:]  # type: ignore[misc]
+            if counted is None:
+                write_state(self._file, data)
+                return
+            data["gains"] = [*data["gains"], counted][-GAIN_WINDOW:]  # type: ignore[misc]
             window, waiting, lessons = self._settings().loops.tune_window, [], []
             for item in data["pending"]:  # type: ignore[union-attr]
-                item["after"].append(value)
+                item["after"].append(counted)
                 if len(item["after"]) < window:
                     waiting.append(item)
                     continue
@@ -222,7 +250,7 @@ class Tuning:
                                    "reason": f"undone: yield fell from {before:.2f} to {after:.2f} after the {item['who']}'s tune"}
         self._journal({"option": option, "judged": "undone", "yield_before": before, "yield_after": after, "back_to": item["old"]})
         return (f"- wake {wake}: the tune of {option} from {item['old']} to {item['value']} by the {item['who']} "
-                f"({item['reason']}) lowered yield from {before:.2f} to {after:.2f} a wake, so the core put it back.\n")
+                f"({item['reason']}) lowered yield from {before:.2f} to {after:.2f} a {self._unit()}, so the core put it back.\n")
 
     def _write_lesson(self, line: str) -> None:
         body = self._paths.body
@@ -320,7 +348,8 @@ class Tuning:
             elif option not in data["locks"] and (option != "exam_every" or settings.world.enabled):  # type: ignore[operator]
                 spec = OPTION_SPECS[option]
                 low = max(spec.low, min(STEPS_FLOOR, values[option])) if option in STEP_OPTIONS else spec.low  # never forces a rise
-                offered[option] = {"value": values[option], "low": low, "high": spec.high, "kind": "int" if spec.kind is int else "float"}
+                high = min(spec.high, getattr(settings.loops, SELF_TUNE_CAPS[option])) if option in SELF_TUNE_CAPS else spec.high
+                offered[option] = {"value": values[option], "low": low, "high": high, "kind": "int" if spec.kind is int else "float"}
         return offered
 
     @staticmethod

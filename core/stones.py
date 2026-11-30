@@ -29,6 +29,7 @@ DESCENDANTS = 5  # the wakes after a stone whose mean gain is its score
 NOVELTY = 0.1  # the most a stone not tried for NOVELTY_WAKES wakes gains
 NOVELTY_WAKES = 50
 COOLDOWN_WAKES = 10  # no restart this soon after the last one
+CARRIED_OVER = ("memory/lessons.md",)  # kept wakes' lessons, paid for by hunger and digestion: they outlive a restart (P-57 F6)
 
 
 class StoneError(SeedError):
@@ -130,13 +131,14 @@ class Stones:
                          "Check that no registered check or protected file is a link; the next flat alarm tries again")
 
     def _protected_files(self) -> dict[str, bytes]:
-        """Every protected file (snapshot.PROTECTED_FILES and _FOLDERS) of the body being left, by relative path."""
-        found = ((name, self._read(self._body / name)) for name in protected_digests(self._body))
+        """Every protected file (snapshot.PROTECTED_FILES and _FOLDERS) and every CARRIED_OVER file of the body being
+        left, by relative path."""
+        found = ((name, self._read(self._body / name)) for name in (*protected_digests(self._body), *CARRIED_OVER))
         return {name: content for name, content in found if content is not None}
 
     def _put_back_protected(self, protected: dict[str, bytes]) -> list[str | None]:
-        """The owner's objective, seeds and the journal outlive a restart: the stone's own copies are replaced.
-        One problem text per failure, None per success."""
+        """The owner's objective, seeds, the journal and the lessons outlive a restart: the stone's own copies are
+        replaced by the leaving body's. One problem text per failure, None per success."""
         failed = [self._remove(name) for name in protected_digests(self._body).keys() - protected.keys()]
         return failed + [self._write(self._body / name, content) for name, content in protected.items()]
 

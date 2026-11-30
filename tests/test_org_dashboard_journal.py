@@ -222,6 +222,14 @@ class RotationTests(unittest.TestCase):
         self.assertEqual([row["wake"] for _, row in newest.rows], [11, 10, 9, 8])
         self.assertEqual([at for at, _ in newest.rows[1:]], [at for at, _ in first.rows], "a row keeps its cursor across the rotation")
 
+    def test_tail_reads_on_into_the_backup_after_a_rotation(self) -> None:
+        """P-57 F4: a tail right after a rotation still holds the rows asked for, oldest first, so the history does
+        not seem to start again (RSI anchor, flat alarm, stagnation and tune samples all read the tail)."""
+        rotate(self.path, {"wake": 11})
+        self.assertEqual([row["wake"] for row in self.log.tail(4)], [8, 9, 10, 11])
+        self.assertEqual([row["wake"] for row in self.log.tail(1)], [11])
+        self.assertEqual(len(self.log.tail(50)), 11, "no more than both files hold")
+
     def test_a_cursor_whose_file_was_rotated_away_says_to_reload(self) -> None:
         cursor = self.log.page(None, 3).rows[-1][0]
         rotate(self.path, {"wake": 11})

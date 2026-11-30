@@ -10,7 +10,7 @@ try:
 except ImportError:  # discovered as a top-level module
     import support  # type: ignore[no-redef]
 
-from core.world import STAGES, WorldTask, stage_of, staged_seed  # noqa: E402
+from core.world import STAGES, WorldTask, stage_of, staged_seed, stages_for, stages_of  # noqa: E402
 from core.world.engine import build_spec  # noqa: E402
 
 world = support.world
@@ -46,6 +46,26 @@ class Staging(unittest.TestCase):
         third = _task(5, 3).statement
         self.assertIn(rule_one, third)
         self.assertIn("previous_solution.py", third)
+
+
+class GrowingChains(unittest.TestCase):
+    """P-57 F9: the parts of a chain grow with the staged level, 3 + (level - 1) // 3; a seed says how many."""
+
+    def test_a_level_seven_chain_has_five_parts_each_adding_rules(self) -> None:
+        stages = stages_for(7)
+        self.assertEqual(stages, 5)
+        tasks = [world.generate(NAME, 7, staged_seed(21, part, stages)) for part in range(1, stages + 1)]
+        self.assertEqual([stage_of(task.seed) for task in tasks], [1, 2, 3, 4, 5])
+        self.assertEqual({stages_of(task.seed) for task in tasks}, {5})
+        self.assertIn("comes in 5 parts", tasks[0].statement)
+        shown = [len(re.findall(r"^\d+\. ", task.statement, re.M)) for task in tasks]
+        self.assertEqual(shown, sorted(set(shown)), "every part states more rules than the one before")
+
+    def test_a_chain_seeded_the_old_way_keeps_three_parts_and_its_rules(self) -> None:
+        old = world.generate(NAME, 7, 21 * STAGES + 1)
+        self.assertEqual((stage_of(old.seed), stages_of(old.seed)), (2, 3))
+        self.assertIn("comes in 3 parts", old.statement)
+        self.assertEqual(support.spec_of(old).rules, support.spec_of(world.generate(NAME, 7, staged_seed(21, 2, 5))).rules)  # type: ignore[attr-defined]
 
 
 class HiddenCases(unittest.TestCase):

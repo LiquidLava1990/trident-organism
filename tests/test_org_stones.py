@@ -84,6 +84,18 @@ class StoneTests(unittest.TestCase):
         self.assertEqual(len(self.notes), 1)
         self.assertEqual(self.repo.head(), self.repo.good_commit())
 
+    def test_lessons_written_after_the_stone_survive_a_restart(self) -> None:
+        """P-57 F6: hunger was fed and digestion credited for every lesson a kept wake wrote; a restart keeps them."""
+        (self.body / "memory").mkdir()
+        (self.body / "memory" / "lessons.md").write_text("- old lesson\n", encoding="utf-8")
+        self.keep(1, "stone")
+        (self.body / "memory" / "lessons.md").write_text("- old lesson\n- learned after the stone\n", encoding="utf-8")
+        self.keep(2, "later", 9.0)
+        self.stones.restart(5, "flat")
+        self.assertEqual((self.body / "f.txt").read_text(encoding="utf-8"), "stone")
+        self.assertEqual((self.body / "memory" / "lessons.md").read_text(encoding="utf-8"),
+                         "- old lesson\n- learned after the stone\n")
+
     def test_the_stone_with_the_best_descendants_wins_and_none_is_an_error(self) -> None:
         first = self.keep(1, "a", 0.1)
         with self.assertRaises(StoneError):

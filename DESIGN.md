@@ -483,13 +483,17 @@ Every other wake is given to a loop chosen by yield.
 - Gain (`loops.gain`, P-49): REVERTED and FAILED -1, IDLE a little below
   zero (play excepted). Otherwise, under steer.reward "world", World learning
   progress only, per family graded in the wake: 3 per level risen, plus how
-  far its hidden cases passed share beat its best share at that level (a
-  high-water mark, new per level, so a tanked exam is never paid back), plus
-  1 for a reserved family passed at first meeting. Nothing for checks.
+  far its pass rate over every exam at that level beat its best so far there
+  (a high-water mark, new per level: a tanked exam is never paid back, and
+  sampling noise at one skill is barely paid, P-57 N6), plus 1 for a reserved
+  family passed at first meeting, plus 1 times the share of a dialect item's
+  telling cases passed at its one meeting. Nothing for checks.
 - Yield ledger (`state/loop_yield.jsonl`, bounded): for every run of a loop,
   the verdict, score change, energy used, and its share of the World gain at
   later exams: each family's gain is split over the wakes that ran since that
   family's last exam, so a study wake that made the next exam better is paid.
+  A novelty result (a first meeting or a dialect) is split over the wakes
+  since the last novelty sitting instead (`FamilyGain.credit_key`).
   Yield is gain per energy with decay, so recent runs count more.
 - Allocation: Thompson sampling over live loops on their yield, with a floor
   (each live loop gets at least 1 wake in 20) so new loops get a fair trial
@@ -497,7 +501,8 @@ Every other wake is given to a loop chosen by yield.
   improves, the more it tries the loops it has been neglecting.
 - Death: a loop with no gain in its last `loops.dormant_after` runs (default
   12) goes dormant (1 wake in 50) and the organism is told, so it can rework
-  it or delete it.
+  it or delete it. A dormant loop paid while every live place is taken stays
+  dormant and is told it waits for a free place.
 - Self-tuning: the core moves these inside each option's own range from
   measured outcomes, and logs every move: wake interval (node load, a
   slowed model, error rate, and whether wakes are productive), exam cadence
@@ -620,8 +625,8 @@ organism cannot lower a drive by saying it is satisfied.
 
 | Drive | Animal | Rises when | Falls when (core-verified) |
 |---|---|---|---|
-| Hunger | food | every wake with no new intake | it took in something from outside itself (a seed document, a page, a repository) and wrote a lesson from it. Digestion: the fall is full only if a later kept wake used that lesson; unused intake comes back as hunger |
-| Curiosity | exploring, sniffing | open questions age; a result differed from what it predicted | a question is closed with evidence, and its predictions in that area get more accurate |
+| Hunger | food | every wake with no new intake | it took in something from outside itself (a seed document, a page, a repository) and wrote a lesson from it. Intake is what the pores fetched for it (web read or download, repository clone, a browser page), recorded on success in `state/intake.json`; a file it wrote itself is never intake. Digestion: the fall is full only if a later kept wake used that lesson; unused intake comes back as hunger |
+| Curiosity | exploring, sniffing | open questions age; a result differed from what it predicted | a question is closed with evidence (a body file changed after the question was asked), and its predictions in that area get more accurate |
 | Mastery | practice, play-fighting | an exam family sits in the "almost" band (30 to 80 percent passed at its level) | the World pays a gain (a level, more cases passed); never a check |
 | Boredom | restlessness | recent wakes look alike (same loop, same files, same kind of change) | a wake of a different kind is kept |
 | Purpose | the pack, being needed | wakes pass with nothing delivered that someone used | owner work delivered, an owner rating, later a sale |
@@ -671,6 +676,9 @@ reasons.
 **Play.** When every drive is low it is given a play wake: make anything,
 with no goal and no penalty for a neutral result. What play produces is
 kept as stepping stones. Animals learn most of what they can do this way.
+A drive with no food in reach is left out of that test (P-57 N2): purpose,
+fed only by the owner, while no owner message waits and no owner wake or
+rating came in the last `drives.digest_window` wakes.
 
 **Drives are inherited.** How fast each drive rises is a gene
 (`self/genes.json`, each within a range, none can be set to zero). A
@@ -980,19 +988,52 @@ def verify(task: WorldTask, run_cases: RunCases, nonce: int) -> WorldVerdict: ..
   step simulation of random rules.
 - Curriculum (state/world.json): each family starts at level 1. A pass with
   every case at its first exam at a level raises it by 2; otherwise two
-  passes in a row raise it by one; never past level 30. A fail holds:
-  levels never go down. Each result records its share of cases passed; the
+  passes in a row raise it by one; never past the family's proven top level
+  (`FamilyDef.top_level`, P-56: 69 to 120, listed in core/world/FAMILIES.md).
+  A fail holds: levels never go down. A reserved family met once at a
+  novelty sitting is released into practice at level 1 (P-57 F2,
+  `released` in state/world.json, one log line): it no longer measures
+  novelty, and in practice it is one more ladder that pays. A voided
+  meeting takes back a release the family never practised. staged_build
+  keeps its own chain. When every practice family, released ones included,
+  is at its top with full marks, every reserved family is met and, under
+  `world.novelty_supply` "dialects", no dialect item is left to set, the
+  World is saturated (core/world_saturation.py): the flat alarm stays shut
+  and no stone restart fires, since the measure ran out, not the organism.
+  Each result records its share of cases passed; the
   dashboard and the Driver see each family's pass rate at its level, its
   last share, and whether it sits in the 30 to 80 percent band.
-- staged_build (P-52) is one task in 3 parts on 3 consecutive exam sittings
-  of that family. Its seed is base * 3 + (part - 1) (`engine.staged_seed`), so
-  the parts share one rule list and part N states and grades rules 1 to N.
-  The chain lives in state/world.json under "staged": the next part is forced
-  into the next exam whatever its kind, the core copies the last part's
-  solution beside it as `previous_solution.py`, a failed part ends the chain,
-  and finishing part 3 raises the family's level by one. Organism-written
-  exam families are not built: a family the organism wrote cannot measure
-  novelty for that organism.
+- staged_build (P-52) is one task in parts on consecutive exam sittings of
+  that family: 3 parts at levels 1 to 3, one more every 3 levels, at most 64
+  (`engine.stages_for`, P-57 F9). Its seed names the base, the chain's part
+  count and the part (`engine.staged_seed`; chains from before P-57 keep the
+  old base * 3 + (part - 1) and 3 parts), so the parts share one rule list
+  and part N states and grades rules 1 to N. The chain lives in
+  state/world.json under "staged" with its part count: the next part is
+  forced into the next exam whatever its kind, the core copies the last
+  part's solution beside it as `previous_solution.py`, a failed part ends
+  the chain, and finishing the last part raises the family's level by one.
+  Organism-written exam families are not built: a family the organism wrote
+  cannot measure novelty for that organism.
+- Novelty sittings (every `world.reserved_every`-th exam) under
+  `world.novelty_supply` (P-57; "dialects" by default, "reserved" the old
+  rule kept as the fallback): never-met reserved families first, then
+  dialect items (core/world/dialects.py, core/novelty.py), 3 tasks a
+  sitting. A dialect item is a practice family's manual (its own
+  describe(), unchanged) with a line saying the office ignores 1 to k of
+  the rules above, and worked examples whose outputs come from the spec
+  with a hidden set D of droppable rules ignored. Hidden cases are only
+  inputs the manual's answer gets wrong, so the practice solver scores 0
+  and only induction from the examples pays. The signature (family, D)
+  lives in state only (`novelty_seen`), is set once and given back by a
+  voided sitting; the task id and the text before the examples never
+  depend on D. Admission proves an item fair by program before it is set
+  (references never raise, enough telling hidden inputs for every graded
+  nonce, and every other signature of at most k rules the hidden inputs
+  tell from D is told from D by a worked example); a refused one is logged
+  and never set. A family starts at k = 2, raised by one when its pool is
+  spent, and its pool grows as its level unlocks rules. With nothing left
+  the sitting is a practice exam that says so in one line.
 - EXAM wake: the core draws 3 families (least recently examined first),
   generates fresh tasks at their current levels, writes
   `body/world/exam_<n>/<task_id>/TASK.md`. The organism writes `solution.py`
@@ -1024,7 +1065,10 @@ def verify(task: WorldTask, run_cases: RunCases, nonce: int) -> WorldVerdict: ..
   open, shown again at the next wake, at most 3 wakes in a row; then it is
   graded as it stands. At start the core voids, by the same rule and once,
   any exam already graded in such a wake with zero cases passed: its results stop counting, its
-  reserved families wait to be met again, and the journal gets one core line.
+  reserved families wait to be met again, its dialect items wait to be set
+  again, and the journal gets one core line.
+- A pinned exam folder pruned past the cap of 10 is named in the next
+  wake's note, once (P-57 N4).
 
 ## 9b. What AGI, RSI and ASI mean here, and how the core measures them
 
@@ -1039,26 +1083,32 @@ what is measured is visible.
 - RSI: improvement rate per epoch (fitness gained per unit of energy), drawn
   over time. Marked "recursive" only when the rate has risen five epochs in
   a row. An epoch in which the owner changed a setting, a mind or the core
-  is flagged and does not count toward the run.
+  is flagged and does not count toward the run: an owner option change is
+  logged in `state/owner_changes.jsonl`, and a change of the core code is
+  found by its digest when the runner starts (P-57 F11). An epoch's gain is
+  the World gain of the wakes in it, from the history rows, so it does not
+  move with how often exams are set.
 - AGI, five gauges:
   - breadth: exam level per World family, as a map, and how many families
     are at level 6 or more;
-  - novelty: first-meeting pass rate on reserved families. Three of the
-    World's families are reserved: they appear only in the yardstick, never
-    in practice exams. After its first appearance a family is no longer
-    new in kind, so the measure is honest only while new families keep
-    arriving: the core accepts new family modules (owner side, or from an
-    applied core proposal), and each one enters as reserved;
+  - novelty, two lines: "new kinds", the first-meeting pass rate on
+    reserved families, which appear only in novelty sittings until met and
+    are then released into practice; the core accepts new family modules
+    (owner side, or from an applied core proposal), and each one enters as
+    reserved; and "dialects, last 30", the first-meeting pass rate on the
+    last 30 dialect items, with the items still to set, so the measure
+    does not run out when every family has been met;
   - autonomy: share of owner jobs finished with no owner message after the
     first. The chat store keeps one flat thread with no thread boundary or
     finished mark, so it is shown as not measured until it records them;
-  - horizon: the longest piece of work finished across wakes, in wakes: the
-    longest staged_build chain finished (first sitting's wake to last, from
-    state/world.json). A Driver milestone met has no wake recorded, so none
-    is counted;
-  - reliability: pass rate on repeated runs of the same yardstick task
-    (each task run three times), and how often it said it had failed when
-    it had.
+  - horizon: the longest piece of work finished across wakes, in parts: the
+    most parts a finished staged_build chain held (P-57 F9; parts grow with
+    the staged level), with the most wakes one took as context only, since
+    wakes follow the exam spacing. A Driver milestone met has no wake
+    recorded, so none is counted;
+  - reliability: pass rate on repeated runs of the same novelty task (each
+    reserved or dialect task run three times), and how often it said it had
+    failed when it had.
 - ASI: a list, empty at birth. An entry needs a named published result, the
   method used to measure it, the organism's result by that method, and the
   owner's confirmation on the dashboard. Nothing else puts a line there.

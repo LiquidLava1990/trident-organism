@@ -66,33 +66,47 @@ from core.world.engine import (
     canonical,
     check_level,
     check_seed,
-    classify,
-    feedback_text,
+    graded,
     hidden_inputs,
     render_statement,
-    run_safely,
     stage_of,
+    staged_parts,
     staged_seed,
+    stages_for,
+    stages_of,
     task_id_for,
 )
 
 FAMILY_KINDS = ("all", "practice", "reserved")
 _PROBE_LEVELS = (1, 3)
 
-_REGISTRY: dict[str, FamilyDef[object]] = {
-    module.FAMILY.name: module.FAMILY  # type: ignore[misc]
-    for module in (
-        codec, graph_search, long_spec, program_repair, record_parsing, rule_induction, scheduling,
-        stack_lang, state_machine, step_simulation, table_queries, text_transforms,
-        # breadth families (DESIGN.md section 12): reserved until the core releases them
-        constrained_writing, data_analysis, diagnosis, estimation_and_units, logic_grid, long_reading,
-        negotiation_and_allocation, operate_program, planning, probability,
-        spec_from_examples_and_text, word_maths,
-        # multi-sitting family (DESIGN.md section 9): reserved too
-        staged_build,
-    )
-}
+_BUILT_IN_MODULES: tuple[ModuleType, ...] = (
+    codec, graph_search, long_spec, program_repair, record_parsing, rule_induction, scheduling,
+    stack_lang, state_machine, step_simulation, table_queries, text_transforms,
+    # breadth families (DESIGN.md section 12): reserved until the core releases them
+    constrained_writing, data_analysis, diagnosis, estimation_and_units, logic_grid, long_reading,
+    negotiation_and_allocation, operate_program, planning, probability,
+    spec_from_examples_and_text, word_maths,
+    # multi-sitting family (DESIGN.md section 9): reserved too
+    staged_build,
+)
+_REGISTRY: dict[str, FamilyDef[object]] = {module.FAMILY.name: module.FAMILY for module in _BUILT_IN_MODULES}  # type: ignore[attr-defined]
 _BUILT_IN = frozenset(_REGISTRY)
+
+
+def _droppable_of(module: ModuleType) -> frozenset[str]:
+    """A family module's DROPPABLE: the stated rules a dialect may ignore (core.world.dialects); none when absent."""
+    rules = getattr(module, "DROPPABLE", frozenset())
+    return frozenset(rules) if isinstance(rules, (set, frozenset)) else frozenset()
+
+
+_DROPPABLE: dict[str, frozenset[str]] = {module.FAMILY.name: _droppable_of(module) for module in _BUILT_IN_MODULES}  # type: ignore[attr-defined]
+
+
+def droppable_rules(name: str) -> frozenset[str]:
+    """The stated rules of family `name` a dialect may ignore (its module's DROPPABLE); empty for a family with none."""
+    family_def(name)
+    return _DROPPABLE.get(name, frozenset())
 
 
 def families(kind: str = "all") -> list[str]:
@@ -118,6 +132,7 @@ def register_family(module: ModuleType, reserved: bool = True) -> str:
     family = _offered_family(module)
     _smoke_test(family, module.__name__)
     _REGISTRY[family.name] = dataclasses.replace(family, reserved=reserved)  # type: ignore[arg-type]
+    _DROPPABLE[family.name] = _droppable_of(module)
     return family.name
 
 
@@ -127,6 +142,7 @@ def unregister_family(name: str) -> None:
     if name in _BUILT_IN:
         raise FamilyRegistrationError(f"{name!r} is a built-in family and cannot be unregistered.")
     _REGISTRY.pop(name)
+    _DROPPABLE.pop(name, None)
 
 
 def _offered_family(module: ModuleType) -> FamilyDef[object]:
@@ -215,18 +231,13 @@ def verify(task: WorldTask, run_cases: RunCases, nonce: int) -> WorldVerdict:
             "Regenerate the task with generate() instead of editing its fields."
         )
     spec = build_spec(definition, level, seed)
-    cases = _cases(definition, spec, task, nonce)
-    outputs, problem = run_safely(run_cases, [x for x, _ in cases])
-    if outputs is None:
-        return WorldVerdict(False, len(cases), 0, f"Passed 0 of {len(cases)} hidden cases: {problem}.")
-    kinds = [classify(definition, spec, x, want, got) for (x, want), got in zip(cases, outputs, strict=True)]
-    passed = sum(1 for kind in kinds if kind is None)
-    return WorldVerdict(passed == len(cases), len(cases), passed, feedback_text(len(cases), kinds))
+    return graded(definition, spec, _cases(definition, spec, task, nonce), run_cases)
 
 
 __all__ = [
     "FAMILY_KINDS", "FamilyRegistrationError", "GenerationError", "InvalidKindError", "InvalidLevelError",
     "InvalidSeedError", "JsonValue", "RunCases", "STAGES", "TaskMismatchError", "UnknownFamilyError", "WorldError", "WorldTask",
-    "WorldVerdict", "families", "family_def", "generate", "hidden_cases", "register_family", "stage_of", "staged_seed",
+    "WorldVerdict", "droppable_rules", "families", "family_def", "generate", "hidden_cases", "register_family", "stage_of", "staged_parts",
+    "staged_seed", "stages_for", "stages_of",
     "unregister_family", "verify",
 ]

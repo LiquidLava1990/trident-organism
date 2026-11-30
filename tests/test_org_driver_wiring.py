@@ -22,6 +22,7 @@ from core.settings import read_options
 from core.wake import ChatThread
 
 STEER = {"steer": {"driver_every": 2}}
+CHECKS_STEER = {"steer": {"driver_every": 2, "reward": "checks"}}  # every wake is graded, so windows close by wake count
 SHARE = [{"do": "loop_share", "args": {"name": "explore", "factor": 2}, "reason": "explore more"}]
 
 
@@ -45,7 +46,7 @@ def share_factor(runner: Runner, name: str) -> float:
 class SimulatedRunTests(unittest.TestCase):
     def test_a_run_steers_through_the_real_books_and_survives_a_restart(self) -> None:
         client = DriverClient([text_of(answer(interventions=SHARE)), text_of(answer())])
-        runner = steered_runner(self, client, STEER)
+        runner = steered_runner(self, client, CHECKS_STEER)
         self.assertEqual(runner.loop(max_wakes=2), 0)
         self.assertEqual(client.driver_calls, 1)
         self.assertIn("proves health.py runs", current_directive(runner.paths))
@@ -54,7 +55,7 @@ class SimulatedRunTests(unittest.TestCase):
         self.assertEqual(len(speed_rows(runner, "driver")), 1)
         self.assertEqual(speed_rows(runner, "wake")[0]["tokens_out"], client.tokens * client.other_calls // 2)
 
-        restarted = Runner(runner.paths, fast_settings(runner.paths, **STEER), FakeSandbox(runner.paths.root, runner.paths.body),
+        restarted = Runner(runner.paths, fast_settings(runner.paths, **CHECKS_STEER), FakeSandbox(runner.paths.root, runner.paths.body),
                            FakeFence(), client_factory=lambda model, stop: client)  # type: ignore[arg-type]
         restarted.org.sandbox_ok = True
         seed_cortex(restarted.org)

@@ -18,6 +18,7 @@ import os
 import re
 import statistics
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -50,6 +51,7 @@ PREDICTION_WINDOW = 200
 GENE_BYTES = 4096
 _AREA = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _EVIDENCE_SPLIT = re.compile(r"[\s,;]+")
+MTIME_SLACK_S = 2.0  # file times are coarser than the clock (2 s on FAT): a file written just as the question was asked still counts
 STARTER_QUESTIONS: dict[str, tuple[str, ...]] = {
     "who": ("Who am I?", "Who made me, and what do they want?", "Who else is doing what I am trying to do?",
             "Who would want what I can make?"),
@@ -180,7 +182,7 @@ class QuestionLedger:
     @staticmethod
     def _question(number: int, kind: str, text: str, *, area: str, by: str, wake: int) -> dict[str, object]:
         return {"id": f"q{number}", "kind": kind, "area": area, "question": text, "by": by, "asked_wake": wake,
-                "state": "open", "answer": "", "evidence": "", "closed_wake": None}
+                "asked_at": time.time(), "state": "open", "answer": "", "evidence": "", "closed_wake": None}
 
     def ask(self, kind: str, question: str, area: str, by: str, wake: int) -> str:
         """Add one open question; ToolRefused when kind, text or area is not acceptable."""
@@ -199,11 +201,10 @@ class QuestionLedger:
         return f"q{number}"
 
     def answer(self, question_id: str, answer: str, evidence: str, wake: int) -> str:
-        """Close an open question when the evidence names a file or folder that exists in the body."""
+        """Close an open question when the evidence names a file or folder in the body changed after it was asked."""
         if not answer.strip() or len(answer) > ANSWER_CHARS:
             raise ToolRefused(f"an answer must be 1 to {ANSWER_CHARS} characters.")
-        cited = self._cited_paths(evidence)
-        if not cited:
+        if not self._cited_paths(evidence, since=None):
             raise ToolRefused("evidence must name at least one file or folder in your body that shows the answer "
                               "(like self/ME.md or MEASURE/check_x.py). Write it first, then answer.")
         with self._lock:
@@ -211,11 +212,16 @@ class QuestionLedger:
             match = next((record for record in records if record["id"] == question_id), None)
             if match is None or match.get("state") != "open":
                 raise ToolRefused(f"{question_id!r} is not an open question. Open ones are listed in your wake context.")
+            cited = self._cited_paths(evidence, since=_asked_at(match))
+            if not cited:
+                raise ToolRefused(f"evidence must name a file or folder changed after {question_id} was asked: a file that "
+                                  "already stood then shows nothing new. Write what you found to a file, then answer.")
             match.update(state="closed", answer=answer.strip(), evidence=evidence.strip()[:EVIDENCE_CHARS], closed_wake=wake)
             self._write(records)
         return f"closed {question_id} with evidence {', '.join(cited)}"
 
-    def _cited_paths(self, evidence: str) -> list[str]:
+    def _cited_paths(self, evidence: str, *, since: float | None) -> list[str]:
+        """Body paths the evidence names that exist and, when since is given, changed at or after it."""
         if len(evidence) > EVIDENCE_CHARS:
             return []
         cited = []
@@ -225,9 +231,15 @@ class QuestionLedger:
             if not token or pure.drive or pure.root:
                 continue
             path = self._body / token
-            if is_inside_body(path, self._body) and path.exists():
+            if is_inside_body(path, self._body) and path.exists() and (since is None or path.stat().st_mtime >= since - MTIME_SLACK_S):
                 cited.append(token)
         return cited
+
+
+def _asked_at(record: dict[str, object]) -> float | None:
+    """When the question was asked; None for a record written before the time was kept, which any existing file answers."""
+    value = record.get("asked_at")
+    return float(value) if isinstance(value, (int, float)) else None
 
 
 @dataclass
@@ -277,11 +289,21 @@ class DriveBook:
         data.setdefault("undigested", [])
         data.setdefault("recent", [])
         data.setdefault("last_intake_wake", 0)
+        data.setdefault("owner_quiet_wakes", 0)
         return data
 
     def levels(self) -> dict[str, float]:
         with self._lock:
             return {name: float(level) for name, level in self._load()["levels"].items()}  # type: ignore[union-attr]
+
+    def unfed(self, *, owner_waiting: bool) -> frozenset[str]:
+        """The drives with no food in reach now, which the play rule leaves out: purpose, fed only by the owner, while
+        no owner message waits and no owner wake or rating came in the last digest_window wakes."""
+        with self._lock:
+            quiet = int(self._load()["owner_quiet_wakes"])  # type: ignore[call-overload]
+        if owner_waiting or quiet <= self._settings().drives.digest_window:
+            return frozenset()
+        return frozenset({"purpose"})
 
     def rates(self) -> dict[str, float]:
         """Rise rates: the body's genes where valid, the options otherwise. Problems are kept for the context."""
@@ -398,6 +420,8 @@ class DriveBook:
         if rated:
             turn.data["ratings_seen"] = max(float(row["time"]) for row in rated)  # type: ignore[arg-type]
         ups, downs = (sum(row.get("rating") == value for row in rated) for value in (UP, DOWN))
+        heard = bool(rated) or outcome.urge == "OWNER"
+        turn.data["owner_quiet_wakes"] = 0 if heard else int(turn.data.get("owner_quiet_wakes", 0)) + 1  # type: ignore[call-overload]
         if outcome.kept and outcome.urge == "OWNER" and any(kind.startswith("work") for kind in outcome.kinds):
             turn.feed("purpose", "owner work delivered in work/")
         elif ups:

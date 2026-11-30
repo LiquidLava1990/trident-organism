@@ -33,7 +33,8 @@ from core.loops import EXAM, PLAY, PRUNE, LoopBook, LoopChoice, world_gain
 from core.node_watch import NODE_UP, NodeWatch
 from core.outcome import PREDICTION_HELP, FamilyGain, Observed, WakeOutcome, is_hit, score_text
 from core.policy_facts import policy_note
-from core.pores import Pores
+from core.body_view import tail_view
+from core.pores import Pores, intake_marks
 from core.rsi_gauge import GAUGE_SECTION, gauge_note
 from core.selfapply_view import wake_notices
 from core.referee import (
@@ -49,7 +50,7 @@ from core.tools import (
 from core.tuning import Tuning
 from core.vitals import (
     UNSNAPSHOTTED, VOIDED, EnergyMeter, Ram, SizeLedger, Urge, Vitals, budget_limits, core_working_set_mb, is_stagnant,
-    loop_signals, mark_inbox_read, read_name_set, read_state, select_reflex, size_percents, summarize_history,
+    loop_signals, mark_inbox_read, read_state, select_reflex, size_percents, summarize_history,
     unread_inbox, unread_seeds, write_state,
 )
 
@@ -278,9 +279,11 @@ def _capped(text: str, limit: int, tail: bool = False) -> str:
 
 
 def _read_body(org: Organism, path: Path, chars: int, tail: bool = False) -> str:
-    """A body file for the prompt, through the core's one confined reader, capped to chars."""
-    limit = chars * BYTES_PER_CHAR
-    return _capped(read_body_text(org.paths.body, path, limit, from_end=tail), chars, tail)
+    """A body file for the prompt, through the core's one confined reader, capped to chars. Read from its end (tail),
+    a marker says what was cut and how to read it (core.body_view.tail_view)."""
+    if tail:
+        return tail_view(org.paths.body, path, chars, BYTES_PER_CHAR)
+    return _capped(read_body_text(org.paths.body, path, chars * BYTES_PER_CHAR), chars)
 
 
 # ---------------------------------------------------------------- vitals and context
@@ -851,7 +854,8 @@ def plan_wake(org: Organism, vitals: Vitals) -> WakePlan:
         return WakePlan(reflex, None)
     dynamics, urges = org.dynamics(), org.settings.urges
     signals = loop_signals(vitals, urges, org.settings.world.enabled)
-    choice = dynamics.loops.choose(dynamics.drives.levels(), is_stagnant(vitals, urges), signals, host=org.active_host)
+    unfed = dynamics.drives.unfed(owner_waiting=bool(vitals.unread_owner))
+    choice = dynamics.loops.choose(dynamics.drives.levels(), is_stagnant(vitals, urges), signals, host=org.active_host, unfed=unfed)
     return WakePlan(Urge(choice.name.upper(), choice.reason), choice)
 
 
@@ -1164,8 +1168,8 @@ def _plain_note(prepared: Prepared, last: list[dict[str, object]]) -> str:
 
 
 def _closed_exam_note(org: Organism) -> str:
-    """The line naming kept closed exam folders written in after grading (ExamBook.closed_work_text), "" when none
-    is. A record or folder that cannot be read never stops a wake."""
+    """The lines naming kept closed exam folders written in after grading and pinned folders pruned past the cap
+    (ExamBook.closed_work_text), "" when there are none. A record or folder that cannot be read never stops a wake."""
     try:
         return org.exams().closed_work_text()
     except Exception:  # the exam record must never stop a wake
@@ -1196,13 +1200,9 @@ def _core_notices(org: Organism, last_wake: object) -> str:
 
 
 def _intake_marks(org: Organism) -> frozenset[str]:
-    """Everything already taken in from outside: seeds ever opened and the entries of downloads/."""
-    downloads = org.paths.body / "downloads"
-    fetched: set[str] = set()
-    if is_inside_body(downloads, org.paths.body) and downloads.is_dir():
-        with os.scandir(downloads) as scan:
-            fetched = {f"downloads/{entry.name}" for entry in scan if not (entry.is_symlink() or entry.is_junction())}
-    return frozenset(read_name_set(org.paths.seeds_read) | fetched)
+    """Everything already taken in from outside (core.pores.intake_marks): seeds ever opened and what the pores
+    brought in, never a file the organism wrote into downloads/ itself (P-57 F8)."""
+    return intake_marks(org.paths)
 
 
 def _commit_core_notes(org: Organism, message: str) -> None:

@@ -12,9 +12,9 @@ from org_cortex_helpers import seed_host
 from org_dynamics_helpers import Project, outcome
 
 from core.loops import (
-    FIRST_MEETING_GAIN, IDLE_PENALTY, WORLD_WEIGHT, LoopBook, LoopError, gain, parse_trigger, trigger_holds, world_gain,
+    FIRST_MEETING_GAIN, IDLE_PENALTY, WORLD_WEIGHT, LoopBook, LoopError, family_gain, gain, parse_trigger, trigger_holds, world_gain,
 )
-from core.outcome import FamilyGain, WakeOutcome
+from core.outcome import NOVELTY_CREDIT, FamilyGain, WakeOutcome
 from core.settings import REWARD_WORLD, WorldSettings
 
 DRIVES = {"hunger": 0.5, "curiosity": 0.5, "mastery": 0.5, "boredom": 0.5, "purpose": 0.5}
@@ -112,6 +112,17 @@ class SelectionTests(unittest.TestCase):
         book.record(outcome(1, "explore", "BETTER"))
         self.assertEqual({row["name"]: row["state"] for row in book.status()}["explore"], "live")
 
+    def test_a_paid_dormant_loop_with_no_live_place_free_is_told_it_waits(self) -> None:
+        """P-57 N3: paid while every live place is taken, it stays dormant, and says so instead of nothing."""
+        project, book = self.book(dormant_after=2)
+        book.set_state("explore", "dormant", "test", "driver")
+        live = sum(row["state"] == "live" and row["name"] != "play" for row in book.status())
+        project.settings = dataclasses.replace(project.settings, loops=dataclasses.replace(project.settings.loops, max_live=live))
+        book.record(outcome(1, "explore", "BETTER"))
+        self.assertEqual({row["name"]: row["state"] for row in book.status()}["explore"], "dormant")
+        notices = book.take_notices()
+        self.assertTrue(any("explore" in notice and "waits for a free live place" in notice for notice in notices), notices)
+
     def test_stagnation_spreads_wakes_to_the_neglected(self) -> None:
         _, book = self.book(stagnant_spread=1.0, dormant_after=200)
         run(book, 20, {"improve": "BETTER"})
@@ -123,6 +134,17 @@ class SelectionTests(unittest.TestCase):
         quiet = dict.fromkeys(DRIVES, 0.1)
         self.assertEqual(book.choose(quiet, False, host=seed_host()).name, "play")
         self.assertNotEqual(book.choose(DRIVES, False, host=seed_host()).name, "play")
+
+    def test_a_quiet_owner_leaves_purpose_out_of_the_play_rule(self) -> None:
+        """P-57 N2: purpose rising with no food in reach must not keep play out for good."""
+        _, book = self.book()
+        drives = dict.fromkeys(DRIVES, 0.1) | {"purpose": 0.9}
+        self.assertNotEqual(book.choose(drives, False, host=seed_host()).name, "play")
+        choice = book.choose(drives, False, host=seed_host(), unfed=frozenset({"purpose"}))
+        self.assertEqual(choice.name, "play")
+        self.assertIn("purpose", choice.reason)
+        self.assertNotEqual(book.choose(dict.fromkeys(DRIVES, 0.9), False, host=seed_host(), unfed=frozenset(DRIVES)).name, "play",
+                            "with every drive out of reach there is nothing to say the drives are low")
 
     def test_exam_runs_on_its_trigger_only_with_the_world_on(self) -> None:
         project, book = self.book()
@@ -239,6 +261,26 @@ class WorldCreditTests(unittest.TestCase):
             self.book.record(world_outcome(number, "exam", "NEUTRAL", FamilyGain(f"family_{number}", levels_risen=1)))
         picks = [self.book.choose(DRIVES, False, host=seed_host()).name for _ in range(10)]
         self.assertNotIn("exam", picks, "the exam keeps its timetable: its trigger, a force or the floor")
+
+    def test_novelty_credit_splits_over_the_wakes_since_the_last_novelty_sitting(self) -> None:
+        """P-57 step 13: a novelty result pays the wakes since the last novelty sitting, not since its family's exam
+        (a dialect's family sits practice often; a never-met family has no exam before)."""
+        self.book.record(world_outcome(1, "study"))
+        self.book.record(world_outcome(2, "exam", "IDLE", FamilyGain("codec", novel_share=0.5, credit_key=NOVELTY_CREDIT)))
+        self.book.record(world_outcome(3, "improve"))
+        self.book.record(world_outcome(4, "exam", "IDLE", FamilyGain("codec")))
+        self.book.record(world_outcome(5, "explore"))
+        self.book.record(world_outcome(6, "exam", "IDLE", FamilyGain("codec", novel_share=1.0, credit_key=NOVELTY_CREDIT),
+                                       FamilyGain("graph_search", first_pass=True, credit_key=NOVELTY_CREDIT)))
+        paid = [(name, round(amount, 3)) for name, amount, _ in credits(self.project)]
+        first = FIRST_MEETING_GAIN * 0.5 / 2
+        self.assertEqual(paid[0], ("study", first))
+        later = sorted(paid[1:])
+        each = round(FIRST_MEETING_GAIN / 3, 3)  # each result over improve, explore and the sitting itself
+        self.assertEqual(later, [("explore", each), ("explore", each), ("improve", each), ("improve", each)])
+
+    def test_novel_share_weighs_a_first_meeting_gain(self) -> None:
+        self.assertEqual(family_gain(FamilyGain("codec", novel_share=0.25, credit_key=NOVELTY_CREDIT)), FIRST_MEETING_GAIN * 0.25)
 
     def test_a_loss_or_nothing_pays_no_one(self) -> None:
         self.book.record(world_outcome(1, "study"))

@@ -91,15 +91,37 @@ def _lane_moves(options: dict, records: list) -> list:
     return moves
 
 
+def _productive(recent: list):
+    """The share of graded wakes that paid; None when none was graded. Under the World reward only a wake whose exams
+    were graded is (its record says graded False otherwise: it is paid later, at an exam); an older record is."""
+    graded = [item for item in recent if item.get("graded", True)]
+    return sum(float(item["gain"]) > 0 for item in graded) / len(graded) if graded else None
+
+
 def _interval_factor(recent: list, busy: bool) -> tuple:
     failed = sum(item["verdict"] == "FAILED" for item in recent) / len(recent) if recent else 0.0
-    productive = sum(float(item["gain"]) > 0 for item in recent) / len(recent) if recent else 0.0
-    factor = 1.5 if failed > 0.3 else 0.75 if productive >= 0.5 else 1.25 if productive < 0.1 else 1.0
+    productive = _productive(recent)
+    if failed > 0.3:
+        factor = 1.5
+    elif productive is None:
+        factor = 1.0
+    else:
+        factor = 0.75 if productive >= 0.5 else 1.25 if productive < 0.1 else 1.0
     return (max(factor, 1.25) if busy else factor), failed, productive
+
+
+def _over_cap(option: str, bounds: dict):
+    """A value above the highest the kernel offers (the owner's cap on self-tuning) comes back down to it."""
+    if bounds["value"] <= bounds["high"]:
+        return None
+    return {"option": option, "value": bounds["high"], "reason": f"above the most self-tuning may set, {bounds['high']:g}"}
 
 
 def _interval_move(bounds: dict, recent: list, node_load, slowed: bool):
     """Failures, a busy node and a slowed model lengthen the interval; productive wakes on a node with room shorten it."""
+    capped = _over_cap("wake_interval_s", bounds)
+    if capped is not None:
+        return capped
     busy = slowed or (node_load is not None and node_load >= BUSY_CEILING)
     if len(recent) < MIN_SAMPLES and not busy:
         return None
@@ -112,18 +134,38 @@ def _interval_move(bounds: dict, recent: list, node_load, slowed: bool):
         return None
     load = f", the model node at {node_load:.0%} of its busy ceiling" if node_load is not None else ""
     pace = ", the model has slowed" if slowed else ""
+    paid = "no exam was graded" if productive is None else f"{productive:.0%} produced a gain"
     return {"option": "wake_interval_s", "value": round(value, 1),
-            "reason": f"{failed:.0%} of recent wakes failed, {productive:.0%} produced a gain{load}{pace}"}
+            "reason": f"{failed:.0%} of recent wakes failed, {paid}{load}{pace}"}
+
+
+def _practice_exams(recent: list) -> list:
+    """(record, moving) of each exam wake that speaks of the exam cadence. A record with practice_gain (the World
+    reward) counts when its practice results were graded, moving when they paid; a novelty sitting, which never moves
+    a practice level, is left out. An older record counts by its World level before and after."""
+    exams = []
+    for item in recent:
+        if item["loop"] != "exam":
+            continue
+        if "practice_gain" in item:
+            if item["practice_gain"] is not None:
+                exams.append((item, float(item["practice_gain"]) > 0))
+        elif item["before"] is not None and item["after"] is not None:
+            exams.append((item, int(item["after"]) > int(item["before"])))
+    return exams
 
 
 def _exam_move(bounds: dict, recent: list):
-    """Exams much sooner while every family passes at full marks, sooner while levels move, later while flat."""
-    exams = [item for item in recent if item["loop"] == "exam" and item["before"] is not None and item["after"] is not None]
+    """Exams much sooner while every family passes at full marks, sooner while practice pays, later while flat."""
+    capped = _over_cap("exam_every", bounds)
+    if capped is not None:
+        return capped
+    exams = _practice_exams(recent)
     if not exams:
         return None
-    moving = int(exams[-1]["after"]) > int(exams[-1]["before"])
+    last, moving = exams[-1]
     current = bounds["value"]
-    if exams[-1].get("full"):
+    if last.get("full"):
         target, reason = min(current - 1, math.ceil(current / FULL_MARKS_STEP)), "every family passed at full marks: exams come much sooner"
     else:
         target, reason = (current - 1, "levels are moving: exams come sooner") if moving else (current + 1, "levels are flat: exams come later")

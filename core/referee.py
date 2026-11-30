@@ -550,9 +550,14 @@ class JsonlLog:
             log.warning("could not rotate %s now (%s); the next append tries again", self._path.name, error)
 
     def tail(self, count: int) -> list[dict[str, object]]:
-        """The last `count` records, reading only the end of the file (memory stays bounded)."""
+        """The last `count` records, oldest first, reading only the end of the file (memory stays bounded). When the
+        live file holds fewer than `count` lines (just after a rotation) the rest come from the end of the backup, so
+        a reader never sees the history start again."""
+        lines = tail_lines(self._path, count)
+        if len(lines) < count:
+            lines = tail_lines(self._files[1], count - len(lines)) + lines
         records = []
-        for line in tail_lines(self._path, count):
+        for line in lines:
             try:
                 records.append(json.loads(line))
             except ValueError:

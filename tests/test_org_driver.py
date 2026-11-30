@@ -15,7 +15,8 @@ from test_org_driver_fakes import (
 
 from core.alarms import DRIVER_FLAT, open_alarms
 from core.driver import (
-    DRIVER_TRIES, PROMPT_FILE, AnswerError, Books, Driver, Steering, WakeFacts, current_directive, option_refusal, organism_books, wake_gain,
+    DRIVER_TRIES, PROMPT_FILE, AnswerError, Books, Driver, Steering, WakeFacts, _road_position, current_directive, option_refusal,
+    organism_books, wake_gain,
 )
 from core.outcome import WakeOutcome
 from core.referee import JsonlLog
@@ -165,6 +166,13 @@ class RoadTests(unittest.TestCase):
         self.assertEqual(harness.driver.due(), "")
 
 
+class RoadTextTests(unittest.TestCase):
+    def test_a_milestone_met_is_shown_as_the_drivers_claim(self) -> None:
+        """P-57 N5: "met" is the Driver's own word; the panel never shows it as a fact the core checked."""
+        position = _road_position([{"state": "met", "target": "a"}, {"state": "open", "target": "b"}])
+        self.assertIn("1 of 2 milestones claimed met by the Driver", position)
+
+
 class InterventionTests(unittest.TestCase):
     def test_an_intervention_followed_by_lower_yield_is_undone(self) -> None:
         moves = [{"do": "loop_share", "args": {"name": "explore", "factor": 2}, "reason": "more exploring"},
@@ -185,6 +193,27 @@ class InterventionTests(unittest.TestCase):
         self.assertEqual(undone[0]["gain_per_wake"], 0.0)
         self.assertEqual(undone[0]["baseline"], 1.0)
         self.assertEqual(undone[0]["tokens_per_second"], 10.0)
+
+    def test_under_the_world_reward_windows_and_baseline_count_graded_exams(self) -> None:
+        """P-57 F7: gain lands on exam wakes only, so a window of driver_every wakes holds 0 or 1 exam and its verdict
+        is exam phase. Windows and the baseline count graded exams instead: an unchanged World undoes nothing."""
+        moves = [{"do": "loop_share", "args": {"name": "explore", "factor": 2}, "reason": "more exploring"}]
+        harness = Harness(self, [text_of(answer(interventions=moves))], driver_every=2)
+
+        def wakes(first: int, last: int) -> None:
+            for wake in range(first, last + 1):
+                exam = wake % 4 == 0
+                harness.driver.observe(WakeFacts(wake, "NEUTRAL", 1.0 if exam else 0.0, 100.0, 4, 1000, 2, 8, graded=exam))
+
+        wakes(1, 8)
+        harness.driver.run("due", 8)
+        self.assertEqual(harness.loops.factors["explore"], 2.0)
+        wakes(9, 10)
+        self.assertEqual(harness.log("intervention"), [], "two wakes with no exam close no window")
+        wakes(11, 16)
+        self.assertEqual(harness.loops.factors["explore"], 2.0, "the same pay per exam: kept")
+        closed = harness.log("intervention")[0]
+        self.assertEqual((closed["graded"], closed["gain_per_wake"], closed["baseline"]), (2, 1.0, 1.0))
 
     def test_an_undo_restores_the_factor_the_driver_set_before(self) -> None:
         first = [{"do": "loop_share", "args": {"name": "explore", "factor": 2}, "reason": "a"}]

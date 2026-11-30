@@ -37,6 +37,16 @@ class PinTests(ExamBookCase):
         self.book._prune()
         self.assertEqual(self.kept(), [*range(1, EXAMS_PINNED_MAX + 1), *range(TOTAL - EXAMS_KEPT + 1, TOTAL + 1)])
 
+    def test_pins_pruned_past_the_cap_are_named_in_the_next_wake_note_once(self) -> None:
+        """P-57 N4: a pin past the cap is deleted; the organism is told which, not only the core's log."""
+        self.make_exams(range(1, 13))
+        self.book._prune()
+        text = self.book.closed_work_text()
+        self.assertIn("world/exam_11", text)
+        self.assertIn("world/exam_12", text)
+        self.assertIn(KEEP_FILE, text)
+        self.assertEqual(self.book.closed_work_text(), "", "named once")
+
     def test_the_name_is_matched_as_windows_does_and_a_folder_named_so_does_not_pin(self) -> None:
         self.make_exams(range(0))
         (self.paths.body / "world" / "exam_2" / "keep.md").write_text("lower case", encoding="utf-8")

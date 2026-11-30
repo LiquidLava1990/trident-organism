@@ -5,16 +5,18 @@ costs, and which twists exist (keys and doors, teleporter pads, one-way arrow
 cells, breaking through walls, turning costs). Level: one more twist per level
 until all five are on (level 5), then more terrain kinds, key colours, pad
 pairs and allowed wall breaks, each on its own schedule, so the rule set
-grows at least every three levels. Grids stop growing at MAX_SIZE.
+grows at least every three levels. Past level 30 one more terrain kind joins
+every three levels (EXTRA_TERRAIN) until they run out; the proven top is where
+that growth ends. Grids stop growing at MAX_SIZE.
 """
 
 from __future__ import annotations
 
 import heapq
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from core.world.engine import FamilyDef, JsonValue
+from core.world.engine import PROVEN_TOP, FamilyDef, JsonValue
 
 TWISTS = ("keys", "teleport", "oneway", "breaks", "turns")
 TERRAIN_SYMBOLS = ("~", "%", "&", "=", "*", "+")
@@ -23,6 +25,8 @@ DIAG = ((-1, -1), (-1, 1), (1, -1), (1, 1))
 ARROWS = {"^": (-1, 0), "v": (1, 0), "<": (0, -1), ">": (0, 1)}
 KEYS = "abcd"
 MAX_SIZE = 18  # beyond this, levels add rules (terrain, keys, pads, breaks) instead of area
+EXTRA_TERRAIN = ("!", "$", "?", ":", ";", "@", "|", "_", "-", "/", "(", ")", "[", "]", "{", "}")  # past PROVEN_TOP
+TOP_LEVEL = 80  # proven: the last window in which structure still rises every 3 levels (EXTRA_TERRAIN ends at 78)
 
 
 @dataclass(frozen=True)
@@ -43,13 +47,27 @@ class GridSpec:
 
 def build_spec(rng: random.Random, level: int) -> GridSpec:
     symbols = rng.sample(TERRAIN_SYMBOLS, min(len(TERRAIN_SYMBOLS), 1 + level // 5))
-    return GridSpec(
+    spec = GridSpec(
         level=level, diagonal=rng.random() < 0.4, diag_extra=rng.randint(0, 2),
         terrain={s: rng.randint(2, 9) for s in symbols}, twists=frozenset(rng.sample(TWISTS, min(len(TWISTS), level))),
         teleport_cost=rng.randint(0, 3), break_limit=1 + level // 7, break_cost=rng.randint(3, 8),
         turn_cost=rng.randint(1, 3), size=min(MAX_SIZE, 4 + level),
         key_kinds=min(len(KEYS), 1 + level // 8), pad_pairs=min(9, 1 + level // 6),
     )
+    return _with_extra_terrain(rng, spec)
+
+
+def extra_terrain_count(level: int) -> int:
+    """Terrain kinds beyond TERRAIN_SYMBOLS: none up to PROVEN_TOP, then one more every 3 levels."""
+    return min(len(EXTRA_TERRAIN), max(0, (level - PROVEN_TOP) // 3))
+
+
+def _with_extra_terrain(rng: random.Random, spec: GridSpec) -> GridSpec:
+    """The spec with its extra terrain kinds; drawn after everything else, so levels up to PROVEN_TOP never change."""
+    count = extra_terrain_count(spec.level)
+    if not count:
+        return spec
+    return replace(spec, terrain=spec.terrain | {symbol: rng.randint(2, 9) for symbol in EXTRA_TERRAIN[:count]})
 
 
 # ---------------------------------------------------------------- search (reference)
@@ -252,4 +270,5 @@ FAMILY: FamilyDef[GridSpec] = FamilyDef(
     make_input=make_input,
     reference=reference,
     difficulty=difficulty,
+    top_level=TOP_LEVEL,
 )

@@ -16,7 +16,7 @@ from org_pores_helpers import FakeWeb, PoresCase, json_reply
 from core.errors import ToolRefused
 from core.fence import Fence
 from core.lent_wall import check_url, fence_address_rule
-from core.pores import WEB_HEADER
+from core.pores import WEB_HEADER, intake_marks
 
 DASHBOARD_PORT = 8770
 RESOLVED = {
@@ -104,6 +104,16 @@ class WebTests(PoresCase):
         crawled = [json.loads(body) for method, path, body in web.requests if path == "/crawl"]
         self.assertEqual(crawled[0]["url"], url)
 
+    def test_a_web_read_is_intake_and_a_file_written_into_downloads_is_not(self) -> None:
+        """P-57 F8: intake is matter the pores brought in from outside, kept by the core in state/intake.json; a file
+        the organism wrote itself into downloads/ never feeds hunger or earns digestion credit."""
+        _, url = self.scrape({"title": "T", "markdown": "words"})
+        (self.body / "downloads").mkdir(exist_ok=True)
+        (self.body / "downloads" / "self_written.md").write_text("mine", encoding="utf-8")
+        self.assertEqual(intake_marks(self.paths), frozenset())
+        self.assertTrue(self.pores().call("web_read", {"url": url}).startswith(WEB_HEADER))
+        self.assertEqual(intake_marks(self.paths), frozenset({f"web:{url}"}))
+
     def test_web_read_refuses_bad_urls_before_any_request(self) -> None:
         web = FakeWeb(self, {})
         self.backends(scrape=web.base)
@@ -173,6 +183,7 @@ class DownloadTests(PoresCase):
     def test_download_lands_in_downloads_and_counts(self) -> None:
         text = self.pores().call("web_download", {"url": self.url("/moved"), "name": "got.bin"})
         self.assertIn("saved 5000 bytes", text)
+        self.assertEqual(intake_marks(self.paths), frozenset({"downloads/got.bin"}), "a download is intake")
         self.assertEqual((self.body / "downloads" / "got.bin").read_bytes(), b"x" * 5000)
         self.assertEqual(self.sizes.sizes()["downloads"], 5000)
 

@@ -32,10 +32,14 @@ class GaugeTestCase(unittest.TestCase):
         self.ledger = JsonlLog(self.paths.state / YIELD_LEDGER, 5_000_000)
         self.next_wake = 1
 
-    def wake(self, gain: float, tokens: int = 50_000, verdict: str = "KEPT", *, ledger: bool = True) -> None:
+    def wake(self, gain: float, tokens: int = 50_000, verdict: str = "KEPT", *, ledger: bool = True,
+             world_gain: float | None = None) -> None:
         number = self.next_wake
         self.next_wake += 1
-        self.history.append({"wake": number, "verdict": verdict, "label": "", "tokens_out": tokens, "loop": "improve"})
+        row: dict[str, object] = {"wake": number, "verdict": verdict, "label": "", "tokens_out": tokens, "loop": "improve"}
+        if world_gain is not None:
+            row["world_gain"] = world_gain
+        self.history.append(row)
         if ledger and verdict != "VOIDED":
             self.ledger.append({"wake": number, "loop": "improve", "verdict": verdict, "gain": gain})
             self.ledger.append({"event": "notice", "text": "a loop notice between the rows"})
@@ -99,6 +103,34 @@ class GaugeTextTests(GaugeTestCase):
         for _ in range(4):
             self.wake(1.0, tokens=0)
         self.assertIn("n/a", self.text())
+
+
+class RewardEraTests(GaugeTestCase):
+    """P-54: epochs graded under the old checks rule are never compared with World-paid ones."""
+
+    def old_then_world(self) -> None:
+        for gain in (3.0, 3.0, 3.0, 3.0, 3.0):  # checks rule: rows without world_gain, rich in self-written check gains
+            self.wake(gain)
+        for gain in (0.5, 0.5, 1.0, 1.0, 0.5):
+            self.wake(gain, world_gain=gain)
+
+    def test_under_the_world_rule_only_world_paid_wakes_are_counted(self) -> None:
+        self.old_then_world()
+        text = self.text()
+        self.assertIn("last epochs oldest first: 1.00, 2.00;", text)
+        self.assertIn("current epoch so far 1.00 (1 of 2 wakes)", text)
+        self.assertIn("Rising 1 epoch in a row", text)
+
+    def test_the_anchor_moves_to_the_first_world_paid_wake(self) -> None:
+        self.old_then_world()
+        self.text()
+        anchor = json.loads((self.paths.state / ANCHOR_FILE).read_text(encoding="utf-8"))["wake"]
+        self.assertEqual(anchor, 6)
+
+    def test_under_the_checks_rule_every_wake_is_still_counted(self) -> None:
+        self.settings = fast_settings(self.paths, steer={"rsi_epoch_wakes": 2, "reward": "checks"})
+        self.old_then_world()
+        self.assertIn("last epochs oldest first: 6.00, 6.00, 3.50, 1.50, 1.50", self.text())
 
 
 class AnchorTests(GaugeTestCase):

@@ -3,7 +3,7 @@
 Counted only from the core's records, never from the organism's files: the gain of each wake is core.loops.gain as
 the loop ledger (state/loop_yield.jsonl) recorded it, and its energy is the tokens it wrote (the history row's
 tokens_out, core.vitals.EnergyMeter). A history row the ledger lacks counts gain() of what the row says. Voided wakes
-count for nothing. An epoch is steer.rsi_epoch_wakes counted wakes in a row, the owner's definition; the rate of an
+count for nothing, and under steer.reward "world" so do the wakes paid by the old checks rule (P-54). An epoch is steer.rsi_epoch_wakes counted wakes in a row, the owner's definition; the rate of an
 epoch is its gain per RATE_TOKENS tokens written. RSI holds when that rate rises RSI_RISES epochs in a row.
 
 Epochs are counted from an anchor wake kept in state/rsi_gauge.json, so their bounds never slide as history grows. Only
@@ -21,7 +21,7 @@ from itertools import pairwise
 from core.loops import YIELD_LEDGER, gain
 from core.outcome import WakeOutcome
 from core.referee import JsonlLog
-from core.settings import REWARD_CHECKS, Paths, Settings
+from core.settings import REWARD_CHECKS, REWARD_WORLD, Paths, Settings
 from core.vitals import VOIDED, read_state, write_state
 
 log = logging.getLogger("organism.rsi_gauge")
@@ -184,7 +184,15 @@ def _counted_rows(paths: Paths, settings: Settings) -> list[dict[str, object]]:
     limit = (EPOCHS_KEPT + 2) * settings.steer.rsi_epoch_wakes * ROWS_PER_WAKE
     rows = JsonlLog(paths.history, settings.storage.jsonl_max_bytes).tail(limit)
     by_wake = {wake: row for row in rows if (wake := _whole(row.get("wake"))) is not None and row.get("verdict") != VOIDED}
-    return [by_wake[wake] for wake in sorted(by_wake)]
+    counted = [by_wake[wake] for wake in sorted(by_wake)]
+    return _world_era(counted) if settings.steer.reward == REWARD_WORLD else counted
+
+
+def _world_era(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Under the World reward, the rows from the first one that carries a World gain (P-49 wrote it from then on).
+    Rows before it were paid by self-written checks: their rates are not comparable, so they are never counted."""
+    first = next((index for index, row in enumerate(rows) if "world_gain" in row), None)
+    return rows if first is None else rows[first:]
 
 
 def _anchor(paths: Paths) -> int | None:

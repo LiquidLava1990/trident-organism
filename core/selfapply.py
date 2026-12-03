@@ -100,7 +100,8 @@ SUITE_FLOOR_S, SUITE_CEILING_S = 1800.0, 7200.0  # 2 x the median suite time, bo
 SUITE_PROCESSES = 32
 SUITE_DISK_FACTOR = 3  # free disk needed before a suite starts: 3 x what the copy holds
 SUITE_COPIED = ("core", "tests", "deploy", "start.ps1", "stop.ps1")
-SUITE_SKIPPED = ("__pycache__", ".testtmp")
+SUITE_SKIPPED = ("__pycache__", ".testtmp", "suite_tmp")
+SUITE_COPY_FILE = "SELFAPPLY_SUITE_COPY"  # written by _copy_project into each suite copy: with SUITE_ENV_MARK, the tests' suite mode
 SUITE_PASSED, SUITE_RED, SUITE_NOT_RUN = 0, 1, 3  # exit codes of `runner.py selfapply-suite`
 # The suite child's whole environment: what Windows and Python need, plus the mark that tells the copy's tests that
 # core/cortex_seed there is the candidate (tests/org_cortex_helpers.py then serves it only from a sealed container).
@@ -136,7 +137,8 @@ RECENT_SHOWN = 10
 LEDGER_MAX_BYTES = 5_000_000
 SKIPPED_FOLDERS = frozenset({"__pycache__"})  # a test run of the working copy leaves these; never part of a proposal
 CORE_SOURCE_ROOT_FILES = ("DESIGN.md", "LEDGER.md")
-CORE_SOURCE_HIDDEN = frozenset({"core/exams.py"})  # hidden cases and grading (P-41 section 1)
+# hidden cases and grading (P-41 section 1), and the long_memory answer key and its generator (P-58)
+CORE_SOURCE_HIDDEN = frozenset({"core/exams.py", "core/exam_memory.py", "core/exam_memory_desk.py", "core/world/long_memory.py"})
 CONTENT_STREAM = "::$DATA"
 # Modules no cortex code may import: process, network, native code, persistence and import machinery. Policies are pure
 # functions of their JSON input, so they may not touch files, the interpreter or threads either.
@@ -1283,6 +1285,7 @@ def _copy_project(paths: Paths, target: Path) -> None:
     seed = target / paths.cortex_seed.relative_to(paths.root)
     _remove(seed)
     shutil.copytree(paths.cortex_candidate / TREE_DIR, seed, ignore=shutil.ignore_patterns(*SUITE_SKIPPED, HARNESS_NAME))
+    (target / SUITE_COPY_FILE).write_text("A suite copy made by core.selfapply; its tests keep their data in suite_tmp/.\n", encoding="utf-8")
 
 
 def run_suite(paths: Paths, proposal_id: str) -> int:

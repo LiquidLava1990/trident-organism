@@ -14,11 +14,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from core import world
+from core import exam_memory, world
 from core.exam_staged import STAGED
 from core.novelty import practice_names, supply_left
-from core.settings import NOVELTY_DIALECTS, REWARD_CHECKS, Settings
+from core.settings import NOVELTY_DIALECTS, REWARD_CHECKS, Paths, Settings
 from core.vitals import read_state
+from core.world import long_memory
 
 WORLD_STATE = "world.json"  # the curriculum core.exams keeps in state/
 SATURATED_TEXT = ("the World is saturated: every practice family is at its proven top level with full marks there, every "
@@ -27,10 +28,11 @@ SATURATED_TEXT = ("the World is saturated: every practice family is at its prove
                   "pay again, add families or prove higher top levels (core/world/FAMILIES.md)")
 
 
-def saturated(data: Mapping[str, object]) -> bool:
-    """Whether a state/world.json record leaves nothing an exam could pay for. A missing or malformed part never is."""
-    return (_practice_spent(data.get("families"), practice_names(data)) and _reserved_met(data.get("reserved"))
-            and _staged_spent(data.get("staged")))
+def saturated(data: Mapping[str, object], skip: frozenset[str] = frozenset()) -> bool:
+    """Whether a state/world.json record leaves nothing an exam could pay for, the practice families in skip left out.
+    A missing or malformed part never is."""
+    return (_practice_spent(data.get("families"), [name for name in practice_names(data) if name not in skip])
+            and _reserved_met(data.get("reserved")) and _staged_spent(data.get("staged")))
 
 
 def world_saturated(state: Path, settings: Settings) -> bool:
@@ -39,9 +41,20 @@ def world_saturated(state: Path, settings: Settings) -> bool:
     if settings.steer.reward == REWARD_CHECKS:
         return False
     data = read_state(state / WORLD_STATE)
-    if settings.world.novelty_supply == NOVELTY_DIALECTS and supply_left(data) > 0:
+    admissible = settings.world.admissible_dialects
+    if settings.world.novelty_supply == NOVELTY_DIALECTS and supply_left(data, admissible=admissible) > 0:
         return False
-    return saturated(data)
+    return saturated(data, _unaskable(state, settings))
+
+
+def _unaskable(state: Path, settings: Settings) -> frozenset[str]:
+    """long_memory while no question can be set or graded (the flag off, setup's selftest never proved the exam
+    container, or no seen dossier yet): neither the deploy nor the first memo flips saturation (P-58)."""
+    if settings.world.long_memory and exam_memory.exam_isolated_at_setup(Paths(state.parent).setup_marker):
+        ledger = exam_memory.read_ledger(state / exam_memory.LEDGER)
+        if ledger is not None and exam_memory.eligible(ledger):
+            return frozenset()
+    return frozenset({long_memory.NAME})
 
 
 def _practice_spent(rows: object, names: list[str]) -> bool:

@@ -198,7 +198,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(len(why), 1, self.trace)
 
     def _world(self, paths: object, history: list[dict[str, object]]) -> None:
-        status = world_status(paths)  # type: ignore[arg-type]
+        status = world_status(paths, admissible=True)  # type: ignore[arg-type]
         self.assertTrue(any(row["level"] > 1 for row in status["families"].values()), status)  # type: ignore[union-attr, index, operator]
         self.assertGreaterEqual(status["novelty"]["meetings"], 1, status)  # type: ignore[index]
         self.assertEqual(status["novelty"]["first_meeting_pass_rate"], 1.0)  # type: ignore[index]

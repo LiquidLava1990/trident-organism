@@ -41,7 +41,7 @@ ADULT_STEP = dict(PHASES)["adult"]
 LINEAGES: dict[str, dict[str, str]] = {
     "scholar": {"label": "Scholar", "accent": "#5b7cff", "rule": "mostly EXAM or STUDY wakes"},
     "wanderer": {"label": "Wanderer", "accent": "#2fbf71", "rule": "mostly EXPLORE wakes"},
-    "guardian": {"label": "Guardian", "accent": "#9aa7bd", "rule": "mostly PRUNE or HEAL-REPAIR wakes"},
+    "guardian": {"label": "Guardian", "accent": "#9aa7bd", "rule": "mostly PRUNE, TIDY or HEAL-REPAIR wakes"},
     "trickster": {"label": "Trickster", "accent": "#ff5fb8", "rule": "mostly PLAY wakes"},
     "weaver": {"label": "Weaver", "accent": "#a06bff", "rule": "mostly wakes with two or more lanes, or no clear lead"},
     "alchemist": {"label": "Alchemist", "accent": "#ffb02e", "rule": "mostly wakes that changed its own self/ workings"},
@@ -71,7 +71,7 @@ DOING: dict[str, str] = {
     "web_search": "searching", "web_read": "searching", "browser": "searching",
     "web_download": "downloading", "repo_clone": "downloading", "extract": "downloading",
     # the urges: the reflexes (core.vitals) and the built-in loops (core.loops), upper case as live.urge carries them
-    "BIRTH": "exploring", "HEAL-REPAIR": "repair", "OWNER": "talking", "PRUNE": "pruning",
+    "BIRTH": "exploring", "HEAL-REPAIR": "repair", "OWNER": "talking", "PRUNE": "pruning", "TIDY": "pruning",
     "IMPROVE": "writing", "EXPLORE": "exploring", "EXAM": "exam", "STUDY": "compacting", "PLAY": "play",
 }
 URGE_FIRST: tuple[str, ...] = ("EXAM", "PLAY", "PRUNE")

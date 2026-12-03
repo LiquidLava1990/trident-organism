@@ -15,6 +15,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from org_test_root import TEST_ROOT
 from test_org_integrity_helpers import make_junction, remove_tree
 from test_sandbox_fence import _fence
 
@@ -26,7 +27,7 @@ from core.snapshot import resolve_git
 from core.tools import confine
 
 PROJECT = Path(__file__).resolve().parent.parent
-TEST_TMP = PROJECT / ".testtmp"
+TEST_TMP = TEST_ROOT  # the AI Test Temporary folder (org_test_root, owner rule R47)
 
 
 class CortexPathsTests(unittest.TestCase):

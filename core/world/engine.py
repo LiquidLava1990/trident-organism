@@ -12,6 +12,7 @@ import hashlib
 import json
 import random
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Callable
@@ -106,6 +107,19 @@ def _default_time(level: int) -> float:
 
 
 @dataclass(frozen=True)
+class DialectHooks[S]:
+    """How a family's dialects differ at revision P59 (P-59); read only by core.world.dialects. Every field is
+    optional: the defaults give the module's DROPPABLE rules ignored (common.without) on make_input draws."""
+
+    excluded: str = ""  # non-empty: no dialects at P59, and why (owner-visible in FAMILIES.md and the coverage test)
+    rules: frozenset[str] | None = None  # the dialect rules; None: the module's DROPPABLE
+    dialect_input: Callable[[S, random.Random], JsonValue] | None = None  # a signature-free draw where every rule binds
+    deviate: Callable[[S, frozenset[str]], S] | None = None  # the office spec reading those rules its way; None: ignored
+    readings: Mapping[str, str] = field(default_factory=dict, hash=False)  # rule -> its reading, needed with deviate
+    top: int | None = None  # the highest level P59 dialects are proven fair at (coverage test); None: top_level
+
+
+@dataclass(frozen=True)
 class FamilyDef[S]:
     """Everything the engine needs to know about one task family.
 
@@ -114,6 +128,8 @@ class FamilyDef[S]:
     `reserved` families appear only in the novelty yardstick, never in practice.
     `top_level` is the highest level proven for the family (core/world/FAMILIES.md): structure still grows there and
     the reference solves every hidden case well inside the time limit. Exams never raise a family past it.
+    `joined_late`: the family joined practice after the organism was born, so its level 1 adds nothing to the level total.
+    `ledger_only`: exams state and grade it only through the core's ledger (core.exam_memory), never from a bare seed.
     """
 
     name: str
@@ -132,6 +148,9 @@ class FamilyDef[S]:
     reserved: bool = False
     with_part: Callable[[S, int, int], S] | None = None  # a staged family: the spec as stated at a part of a chain of so many parts
     top_level: int = PROVEN_TOP
+    joined_late: bool = False
+    ledger_only: bool = False
+    dialect: DialectHooks[S] | None = None  # how its dialects differ at revision P59; None: the defaults
 
 
 def rng_for(*parts: object) -> random.Random:

@@ -334,7 +334,8 @@ class CandidateContainmentTests(unittest.TestCase):
         paths = Paths(folder / "proj")
         shutil.copytree(PROJECT / "core", paths.core, ignore=shutil.ignore_patterns("__pycache__"))
         (paths.root / "tests").mkdir()
-        shutil.copyfile(PROJECT / "tests" / "org_cortex_helpers.py", paths.root / "tests" / "org_cortex_helpers.py")
+        for helper in ("org_cortex_helpers.py", "org_test_root.py"):  # the helpers and the test temp root they import
+            shutil.copyfile(PROJECT / "tests" / helper, paths.root / "tests" / helper)
         (paths.root / "tests" / "test_contained.py").write_text(CONTAINED_TEST, encoding="utf-8")
         tree = paths.cortex_candidate / selfapply.TREE_DIR
         (tree / "policies").mkdir(parents=True)

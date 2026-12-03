@@ -40,7 +40,7 @@ class ChainTests(ChainCase):
         tasks = [self.sit(wake) for wake in (10, 12, 15)]
         self.assertEqual([stage_of(int(task["seed"])) for task in tasks], [1, 2, 3])  # type: ignore[call-overload]
         self.assertEqual(len({staged_parts(int(task["seed"]))[0] for task in tasks}), 1)  # type: ignore[call-overload]
-        staged = world_status(self.paths)["staged"]
+        staged = world_status(self.paths, admissible=True)["staged"]
         self.assertEqual((staged["level"], staged["part"], staged["best_wakes"]), (2, None, 6))  # type: ignore[index]
 
     def test_a_later_part_starts_from_the_previous_solution(self) -> None:
@@ -65,7 +65,7 @@ class HorizonTests(ChainCase):
     def finish_a_chain(self, wakes: tuple[int, ...]) -> dict[str, object]:
         for wake in wakes:
             self.sit(wake)
-        return world_status(self.paths)["horizon"]  # type: ignore[return-value]
+        return world_status(self.paths, admissible=True)["horizon"]  # type: ignore[return-value]
 
     def test_a_new_chain_at_level_seven_has_five_parts(self) -> None:
         data = read_state(self.paths.state / "world.json")

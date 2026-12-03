@@ -127,6 +127,7 @@ class AdmissionTests(unittest.TestCase):
         module.DROPPABLE = frozenset({"a", "b"})  # type: ignore[attr-defined]
         world.register_family(module)
         self.addCleanup(world.unregister_family, PROBE.name)
+        self.addCleanup(dialects.clear_caches)  # a test patches WITNESS_TRIES: its examples must not be cached for the next
 
     def even_example_seed(self) -> int:
         """A seed whose one worked example is even, so it cannot show rule b."""

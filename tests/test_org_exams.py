@@ -142,7 +142,7 @@ class GradingTests(ExamBookCase):
     def test_status_shows_each_family_against_the_almost_band(self) -> None:
         self.sit_round(CRASH)
         self.sit_round(correct)
-        row = next(iter(world_status(self.paths)["families"].values()))  # type: ignore[union-attr]
+        row = next(iter(world_status(self.paths, admissible=True)["families"].values()))  # type: ignore[union-attr]
         self.assertEqual((row["pass_rate"], row["last_share"], row["in_band"]), (0.5, 1.0, True))
 
     def test_a_crash_garbage_or_no_solution_is_a_clean_fail(self) -> None:
@@ -321,7 +321,7 @@ class ReservedTests(ExamBookCase):
         self.assertIn("first meeting", line)
         self.assertEqual(len(self.sandbox.modes) - runs_before, FAMILIES_PER_EXAM * RELIABILITY_RUNS + 1,
                          "three nonces per reserved task, and one start probe for the sitting")
-        status = world_status(self.paths)
+        status = world_status(self.paths, admissible=True)
         self.assertEqual(status["novelty"], {"meetings": FAMILIES_PER_EXAM, "first_meeting_pass_rate": 1.0})
         self.assertEqual(status["reliability"]["runs"], FAMILIES_PER_EXAM * RELIABILITY_RUNS)  # type: ignore[index]
         self.assertEqual({name: self.book.levels()[name] for name in levels}, levels, "reserved tasks never move a practice level")
@@ -338,7 +338,7 @@ class NoChanceTests(ExamBookCase):
         self.assertIn("shown again", line)
         self.assertIsNotNone(self.book.pending())
         self.assertEqual(self.sandbox.modes, [], "nothing was verified")
-        self.assertEqual(world_status(self.paths)["novelty"]["meetings"], 0)  # type: ignore[index]
+        self.assertEqual(world_status(self.paths, admissible=True)["novelty"]["meetings"], 0)  # type: ignore[index]
 
     def test_held_open_at_most_the_named_number_of_wakes_then_graded_as_it_stands(self) -> None:
         self.book.open_exam(1)
@@ -368,11 +368,11 @@ class NoChanceTests(ExamBookCase):
             self.book.reopen(wake)
         families = [task["family"] for task in self.book.pending()["tasks"]]  # type: ignore[index]
         self.book.grade_pending(answered=False)
-        before = world_status(self.paths)["families"]
+        before = world_status(self.paths, admissible=True)["families"]
         absent = [{"wake": wake, "end_reason": "timeout", "steps": 0, "tokens_out": 0} for wake in range(1, 2 + exams_module.EXAM_HOLDS_MAX)]
         restarted = ExamBook(self.paths, lambda: self.settings, self.sandbox, rng=random.Random(8))
         self.assertEqual(restarted.void_unanswered(absent), [])
-        self.assertEqual(world_status(self.paths)["families"], before)
+        self.assertEqual(world_status(self.paths, admissible=True)["families"], before)
         self.assertTrue(all(before[family]["pass_rate"] == 0.0 for family in families), before)  # type: ignore[index]
 
     def test_an_exam_with_a_solution_written_is_graded_even_when_the_mind_said_nothing(self) -> None:
@@ -451,7 +451,7 @@ class VoidTests(ExamBookCase):
         reserved = [task["family"] for task in self.book.pending()["tasks"]]  # type: ignore[index]
         self.book.grade_pending()
         self.history = [{"wake": 16, "end_reason": "finish", "steps": 40, "tokens_out": 900, "did": "x"}, dict(LIVE_WAKE_17)]
-        self.assertEqual(world_status(self.paths)["novelty"], {"meetings": FAMILIES_PER_EXAM, "first_meeting_pass_rate": 0.0})
+        self.assertEqual(world_status(self.paths, admissible=True)["novelty"], {"meetings": FAMILIES_PER_EXAM, "first_meeting_pass_rate": 0.0})
         self.reserved = reserved
         return every
 
@@ -459,7 +459,7 @@ class VoidTests(ExamBookCase):
         exam = self.live_record()
         voided = self.book.void_unanswered(self.history)
         self.assertEqual(voided, [exam])
-        status = world_status(self.paths)
+        status = world_status(self.paths, admissible=True)
         self.assertEqual(status["reserved_met"], [])
         self.assertEqual(status["novelty"], {"meetings": 0, "first_meeting_pass_rate": None})
         self.assertEqual(status["reliability"], {"runs": 0, "pass_rate": None})
@@ -477,7 +477,7 @@ class VoidTests(ExamBookCase):
         self.live_record()
         self.history[-1] = self.history[-1] | {"steps": 150}
         self.assertEqual(self.book.void_unanswered(self.history), [])
-        self.assertEqual(world_status(self.paths)["novelty"]["meetings"], FAMILIES_PER_EXAM)  # type: ignore[index]
+        self.assertEqual(world_status(self.paths, admissible=True)["novelty"]["meetings"], FAMILIES_PER_EXAM)  # type: ignore[index]
 
     def test_the_start_repair_writes_one_core_line_to_the_journal(self) -> None:
         runner = make_runner(self, ScriptedClient(), settings_sections={"world": {"reserved_every": 1}})
@@ -683,7 +683,7 @@ class ClosedFolderWakeTests(unittest.TestCase):
         org.client = ScriptedClient([finish("looked")])
         wake_once(org, 4)
         context = str(org.client.last_messages[1]["content"])
-        opened = f"world/exam_{world_status(org.paths)['exams']}"
+        opened = f"world/exam_{world_status(org.paths, admissible=True)['exams']}"
         for words in (f"{LATE_NOTICE}world/exam_1.", "wasted", f"The open exam is in {opened}."):
             self.assertIn(words, context)
 

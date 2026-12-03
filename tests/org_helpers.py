@@ -1,6 +1,7 @@
 """Shared fakes for the organism core tests: a fake Sandbox, a fake fence, a scripted model client.
 
-Every test project lives under .testtmp/ inside this project folder. No network.
+Every test project lives under the test temp root (org_test_root: the AI Test Temporary folder, owner rule R47). No
+network.
 """
 
 from __future__ import annotations
@@ -15,11 +16,12 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from org_cortex_helpers import install_seed_slot, worker_starter
+from org_cortex_helpers import install_seed_slot, refuse_on_host, worker_starter
+from org_test_root import TEST_ROOT, ensure_test_root
 
 from core.cortex_host import WorkerPort
 from core.llm import ModelReply, ToolCall
@@ -28,7 +30,6 @@ from core.runner import Runner
 from core.settings import Paths, Settings, load_settings
 
 PROJECT = Path(__file__).resolve().parent.parent
-TEST_ROOT = PROJECT / ".testtmp"
 logging.getLogger("organism").setLevel(logging.CRITICAL)
 
 
@@ -65,7 +66,8 @@ class FakeSandbox:
         self.provisioned = False
         self.peak_mb = peak_mb
         self.calls: list[str] = []
-        self.modes: list[tuple[str, bool]] = []  # (script name, judge) per call
+        self.modes: list[tuple[str, bool | str]] = []  # (script name, judge) per call; (script name, "exam") per exam run
+        self.exam_container = True  # whether setup made the exam container (P-58)
         self.beats = 0
         self.quiesced = 0
         self.epoch = 0
@@ -106,6 +108,30 @@ class FakeSandbox:
             [sys.executable, "-I", "-B", str(script), *args], cwd=self.body, input=stdin_text,
             capture_output=True, text=True, timeout=timeout_s,
         )
+        return FakeResult(completed.returncode, completed.stdout, completed.stderr, False, time.monotonic() - started, self.peak_mb)
+
+    def exam_ready(self) -> bool:
+        return self.exam_container
+
+    def run_exam(self, files: Mapping[str, bytes], script: str, stdin_text: str, timeout_s: float, *,
+                 beat: Callable[[], None] | None = None) -> FakeResult:
+        """The exam container's run (core.sandbox.Sandbox.run_exam): the files alone in a fresh folder under the test
+        temp root, run there with this interpreter, the folder removed after. Recorded as mode "exam"."""
+        self.calls.append(script)
+        self.modes.append((script, "exam"))
+        if beat is not None:
+            beat()
+        ensure_test_root()
+        folder = Path(tempfile.mkdtemp(prefix="exam_run_", dir=TEST_ROOT))
+        try:
+            for name, data in files.items():
+                (folder / name).write_bytes(data)
+            refuse_on_host(folder)  # an exam solution is body code, never the candidate cortex's
+            started = time.monotonic()
+            completed = subprocess.run([sys.executable, "-I", "-B", script], cwd=folder, input=stdin_text, capture_output=True,
+                                       text=True, timeout=timeout_s)
+        finally:
+            remove_tree(folder)
         return FakeResult(completed.returncode, completed.stdout, completed.stderr, False, time.monotonic() - started, self.peak_mb)
 
     def selftest(self) -> FakeSelftest:
@@ -177,7 +203,7 @@ def remove_tree(path: Path) -> None:
 
 
 def temp_dir(test: object, prefix: str = "t") -> Path:
-    TEST_ROOT.mkdir(exist_ok=True)
+    ensure_test_root()
     path = Path(tempfile.mkdtemp(prefix=prefix, dir=TEST_ROOT))
     test.addCleanup(remove_tree, path)  # type: ignore[attr-defined]
     return path
@@ -197,6 +223,12 @@ def make_project(root: Path) -> Paths:
     return Paths(root)
 
 
+def record_setup(paths: Paths, **selftest: bool) -> None:
+    """The setup marker (state/setup.json) as core.install.setup writes it, with these selftest results."""
+    paths.state.mkdir(parents=True, exist_ok=True)
+    paths.setup_marker.write_text(json.dumps({"root": str(paths.root), "selftest": selftest}), encoding="utf-8")
+
+
 def fast_settings(paths: Paths, **sections: dict[str, object]) -> Settings:
     settings = load_settings(paths.config_file)
     fast = {
@@ -205,6 +237,8 @@ def fast_settings(paths: Paths, **sections: dict[str, object]) -> Settings:
         "dashboard": {"port": 0},
         "doctor": {"crawlrx_ports": ""},  # setup probes no local service in tests (core.pores.discover_pores)
     }
+    # long_memory off unless a test turns it on: the legacy suites test the fallback; every P-58 test sets it (P-58)
+    sections = sections | {"world": {"long_memory": False} | sections.get("world", {})}
     for name, values in (fast | sections).items():
         settings = dataclasses.replace(settings, **{name: dataclasses.replace(getattr(settings, name), **values)})
     return settings

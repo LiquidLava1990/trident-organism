@@ -21,6 +21,8 @@ import threading
 from collections.abc import Sequence
 from pathlib import Path
 
+from org_test_root import TEST_ROOT
+
 from core.cortex_host import HARNESS_NAME, PolicyHost, StartWorker, WorkerPort
 from core.sandbox import CortexWorker, CortexWorkerError, Sandbox, SandboxResult
 from core.selfapply import SEED_SLOT, SUITE_ENV_MARK
@@ -121,7 +123,7 @@ class SuiteCortex:
             shutil.rmtree(copy, ignore_errors=True)
 
 
-SUITE_CORTEX = SuiteCortex(PROJECT / ".testtmp" / f"suite_cortex_{os.getpid()}")
+SUITE_CORTEX = SuiteCortex(TEST_ROOT / f"suite_cortex_{os.getpid()}")
 
 
 def worker_starter() -> StartWorker:
@@ -220,7 +222,7 @@ class SeedReader:
         shutil.rmtree(self.root, ignore_errors=True)
 
 
-_SHARED = SeedReader(PROJECT / ".testtmp" / f"seed_host_{os.getpid()}")
+_SHARED = SeedReader(TEST_ROOT / f"seed_host_{os.getpid()}")
 atexit.register(_SHARED.close)
 
 

@@ -23,6 +23,7 @@ world = support.world
 DENSE_TOP = 30  # every level is checked up to here; tests/world/test_world_tops.py samples above it to each top
 STRUCTURE_SEEDS = range(4)
 RESERVED = {"program_repair", "rule_induction", "scheduling", "staged_build", *BREADTH}
+LEDGER_ONLY = {"long_memory"}  # practice families stated only through the core's ledger (P-58), never from a bare seed
 
 
 def _count(items: object) -> int:
@@ -54,6 +55,7 @@ STRUCTURE: dict[str, Callable[[object], int]] = {
     "step_simulation": lambda s: s.structure(),  # type: ignore[attr-defined]
     "table_queries": lambda s: sum(len(g) for g in s.where) + _count(s.where),  # type: ignore[attr-defined]
     "text_transforms": lambda s: s.structure(),  # type: ignore[attr-defined]
+    "long_memory": lambda s: s.structure(),  # type: ignore[attr-defined]
     # breadth families: mechanisms plus their counted parts (steps, clues, operators, components, rules)
     **{name: (lambda s: s.structure()) for name in BREADTH},  # type: ignore[attr-defined]
 }
@@ -164,7 +166,7 @@ class ReservedFamilies(unittest.TestCase):
         everything = world.families()
         self.assertEqual(world.families(kind="all"), everything)
         self.assertEqual(set(world.families(kind="reserved")), RESERVED)
-        self.assertEqual(set(world.families(kind="practice")), set(everything) - RESERVED)
+        self.assertEqual(set(world.families(kind="practice")), set(everything) - RESERVED - LEDGER_ONLY)
         for name in RESERVED:
             self.assertTrue(world.family_def(name).reserved)
 

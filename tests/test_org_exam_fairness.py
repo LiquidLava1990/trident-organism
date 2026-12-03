@@ -57,7 +57,7 @@ class ConstantPayTests(ExamBookCase):
 class GradedNonceTests(ExamBookCase):
     def test_a_picked_item_is_admitted_on_the_nonces_it_carries(self) -> None:
         with mock.patch.object(dialects, "admission_problem", return_value=None) as admit:
-            items = novelty.pick(released(), 2, random.Random(3), set(), 2)
+            items = novelty.pick(released(), 2, random.Random(3), set(), 2, admissible=False)
         self.assertEqual(len(items), 2)
         for item, call in zip(items, admit.call_args_list, strict=True):
             self.assertEqual(len(item.nonces), RELIABILITY_RUNS)
@@ -123,7 +123,7 @@ class SeedRetryTests(unittest.TestCase):
         refusals = iter(["only 3 of 16 hidden inputs tell it (nonce 1)", "one constant answer passes 9 of 16", None])
         data = released()
         with mock.patch.object(dialects, "admission_problem", side_effect=lambda *args, **options: next(refusals)) as admit:
-            items = novelty.pick(data, 1, random.Random(5), set(), 2)
+            items = novelty.pick(data, 1, random.Random(5), set(), 2, admissible=False)
         self.assertEqual(len(items), 1)
         self.assertEqual(data.get(novelty.NOVELTY_UNUSABLE, []), [], "a signature one seed fails is not retired")
         tried = [call.args for call in admit.call_args_list]
@@ -133,7 +133,7 @@ class SeedRetryTests(unittest.TestCase):
     def test_a_signature_every_seed_refuses_is_retired(self) -> None:
         data = released()
         with mock.patch.object(dialects, "admission_problem", return_value="refused") as admit:
-            novelty.pick(data, 1, random.Random(5), set(), 2)
+            novelty.pick(data, 1, random.Random(5), set(), 2, admissible=False)
         retired = data[novelty.NOVELTY_UNUSABLE]
         self.assertEqual(admit.call_count, novelty.ADMISSIONS_PER_SITTING)
         self.assertEqual(len(retired), novelty.ADMISSIONS_PER_SITTING // novelty.SEED_TRIES)  # type: ignore[arg-type]
@@ -142,7 +142,7 @@ class SeedRetryTests(unittest.TestCase):
         firsts = set()
         for seed in range(12):
             with mock.patch.object(dialects, "admission_problem", return_value=None):
-                (item,) = novelty.pick(released(), 1, random.Random(seed), set(), 2)
+                (item,) = novelty.pick(released(), 1, random.Random(seed), set(), 2, admissible=False)
             self.assertEqual(len(item.dropped), 1, "smallest ignored set first")
             firsts.add((item.family, item.dropped))
         self.assertGreater(len(firsts), 1)

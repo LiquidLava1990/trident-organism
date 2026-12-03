@@ -18,7 +18,7 @@ import random
 from dataclasses import dataclass, replace
 
 from core.world.common import Variant, drop_variants, rule_witnesses, steps_of_three, unlocked, without
-from core.world.engine import INVALID, WRONG_ANSWER, WRONG_TYPE, FamilyDef, JsonValue
+from core.world.engine import INVALID, WRONG_ANSWER, WRONG_TYPE, DialectHooks, FamilyDef, JsonValue
 
 SCHEDULE = (("all", 1), ("any", 3), ("vote", 5), ("sensor", 7), ("certified", 9), ("cost", 11), ("trip", 13),
             ("rounds", 15))
@@ -357,4 +357,7 @@ FAMILY: FamilyDef[DiagSpec] = FamilyDef(
     hidden_count=hidden_count,
     witnesses=witnesses,
     reserved=True,
+    dialect=DialectHooks(excluded=(  # P-59: no P59 dialects
+        "the observations in x are simulated by the manual's physics, so readers of other gate kinds cannot "
+        "explain them (rule U keeps 0 inputs)")),
 )

@@ -33,6 +33,12 @@ profile folder or registry storage (setup empties both and denies the container 
 proves it (cortex_isolated). One total job holds the owner's limits (job_limit_mb, max_processes) for body runs and
 cortex runs together; inside it the body's runs and the cortex runs each form a group. Cortex runs cannot change the
 body, so quiesce ends only the body's group and body_epoch never counts cortex runs.
+
+A long_memory exam solution (P-58) runs only through run_exam, in the `exam` AppContainer: no capabilities,
+read-execute on the runtime and sandbox/exam_run/ only, modify on sandbox/exam_run/tmp/ only. sandbox/exam_run/ holds
+the current run's files alone, emptied before and after every run. Setup records it under its own marker key, so a
+project set up before it existed keeps every other container and only reports the exam container not ready; the
+selftest proves it (exam_isolated), apart from ok.
 """
 
 from __future__ import annotations
@@ -50,7 +56,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NoReturn
@@ -72,6 +78,7 @@ SEALED = "sealed"
 JUDGE = "judge"
 CORTEX = "cortex"  # runs the live cortex slots
 CORTEX_TEST = "cortex_test"  # runs a candidate cortex tree under test
+EXAM = "exam"  # runs a long_memory exam solution with nothing but its own files (P-58)
 # One line to or from a cortex worker, in bytes of UTF-8 without its line break; longer is refused both ways.
 MAX_LINE_BYTES = 256 * 1024
 # The supervisor's beat is called this often while a run waits (start.ps1 counts a stale heartbeat as a hang).
@@ -127,6 +134,10 @@ CORTEX_DIR = Path(fence.CORTEX_FOLDER)
 CORTEX_SLOTS_DIR = CORTEX_DIR / "slots"
 CORTEX_CANDIDATE_DIR = CORTEX_DIR / "candidate"
 CORTEX_SCRATCH_DIR = CORTEX_DIR / "scratch"
+EXAM_RUN_DIR = Path("sandbox") / "exam_run"
+EXAM_MARKER_KEY = "exam_container"
+EXAM_NOT_READY_TEXT = ("the exam container is not ready: {problem}. Run setup again (deploy_remote.sh setup, or "
+                       "`python core\\runner.py setup` in this folder) so the exam container exists, then check the selftest")
 _CORTEX_PROBE_SCRIPT = "membrane_probe.py"
 _CORTEX_CONTROL_FILE = "membrane_control.txt"
 _STDERR_TAIL_BYTES = 2000
@@ -180,6 +191,7 @@ class SelftestReport:
     loopback_blocked: bool = False
     judge_read_only: bool = False
     cortex_isolated: bool = False
+    exam_isolated: bool = False  # not part of ok: it gates long_memory only (P-58)
 
     @property
     def ok(self) -> bool:
@@ -254,6 +266,88 @@ class _CortexLayout:
         if kind == CORTEX:
             return [(self.slots, winproc.READ_EXECUTE_RIGHTS)]
         return [(self.candidate, winproc.READ_EXECUTE_RIGHTS), (self.scratch, winproc.MODIFY_RIGHTS)]
+
+
+def _held_problem(sid: str, grants: Sequence[tuple[Path, int]]) -> str | None:
+    """What a container lacks of grants (folder, rights), or may do beyond them to the folders themselves; None when
+    every grant holds as setup set it."""
+    for folder, rights in grants:
+        own, held = winproc.sid_folder_rights(folder, sid)
+        if not _covers(held, rights) or not _covers(own, rights & ~winproc.DELETE_RIGHT):
+            return f"the container {sid} has lost its access to {folder}"
+        if own & winproc.DELETE_RIGHT:
+            return f"the container {sid} may delete or rename {folder} itself (set up before that was barred)"
+    return None
+
+
+def _check_exam_names(files: Mapping[str, bytes], script: str) -> None:
+    """Every name a plain file name of the exam folder (no path, stream or the tmp folder), and script among them."""
+    for name in files:
+        if name in ("", ".", "..", "tmp") or any(mark in name for mark in "\\/:"):
+            raise SandboxError(f"{name!r} is not a plain file name for the exam folder. Name each file without a folder, drive or stream.")
+    if script not in files:
+        raise SandboxError(f"the exam script {script!r} is not among the files given. Pass the script's bytes with the files.")
+
+
+class _ExamRoom:
+    """The exam container's one folder (sandbox/exam_run/, its tmp/ the only writable place), grants and marker entry."""
+
+    def __init__(self, project_root: Path, runtime: Path) -> None:
+        self.folder = project_root / EXAM_RUN_DIR
+        self.tmp = self.folder / "tmp"
+        self.name = _container_names(project_root, (EXAM,))[EXAM]
+        self.lock = threading.Lock()  # one exam run at a time: the folder holds the current run alone
+        self._runtime = runtime
+
+    @property
+    def sid(self) -> str:
+        return winproc.container_sid(self.name)
+
+    def grants(self) -> list[tuple[Path, int]]:
+        return [(self._runtime, winproc.READ_EXECUTE_RIGHTS), (self.folder, winproc.READ_EXECUTE_RIGHTS),
+                (self.tmp, winproc.MODIFY_RIGHTS)]
+
+    def provision(self, project_root: Path) -> dict[str, str]:
+        """Make the profile, the folder and the grants and lock the container's storage; the marker entry."""
+        sid = winproc.ensure_container_profile(self.name, f"Organism membrane ({EXAM}) for {project_root}")
+        self.tmp.mkdir(parents=True, exist_ok=True)
+        for folder, rights in self.grants():
+            winproc.set_sid_access(folder, sid, rights)
+        winproc.lock_container_storage(sid)
+        return {"name": self.name, "sid": sid}
+
+    def problem(self, marker: dict[str, object] | None) -> str | None:
+        """Why the exam container cannot run now (None when it can). Raises OSError when a folder cannot be checked."""
+        if marker is None or marker.get(EXAM_MARKER_KEY) != {"name": self.name, "sid": self.sid}:
+            return "setup has not made it in this folder yet"
+        if not winproc.container_storage_locked(self.sid):
+            return "it may write its own profile folder or registry storage"
+        return _held_problem(self.sid, self.grants())
+
+    def empty(self) -> None:
+        """Delete everything the folder and its tmp/ hold, through handles (a link is removed as a link, never followed)."""
+        raw = "\\\\?\\" + str(self.folder)
+        folder = winproc.open_folder(raw, create=True)
+        try:
+            winproc.empty_folder(folder, keep=frozenset({"tmp"}))
+            tmp = winproc.open_folder(f"{raw}\\tmp", parent=folder, create=True)
+            try:
+                winproc.empty_folder(tmp)
+            finally:
+                tmp.close()
+        finally:
+            folder.close()
+
+    def place(self, files: Mapping[str, bytes]) -> None:
+        for name, data in files.items():
+            (self.folder / name).write_bytes(data)
+
+    def release(self) -> None:
+        sid = self.sid
+        for folder, _ in self.grants():
+            if folder.exists():
+                winproc.revoke_sid_access(folder, sid)
+        winproc.delete_container_profile(self.name)
 
 
 # --- private runtime -----------------------------------------------------
@@ -758,6 +852,7 @@ class Sandbox:
         self._containers = _container_names(self._root)
         self._cortex_containers = _container_names(self._root, (CORTEX, CORTEX_TEST))
         self._cortex = _CortexLayout.under(self._root)
+        self._exam = _ExamRoom(self._root, self._runtime)
         self._site_fix_lock = threading.Lock()
         self._site_fix_checked = False  # the runtime's sitecustomize.py checked once per start (write_site_fix)
 
@@ -814,7 +909,7 @@ class Sandbox:
                 winproc.lock_container_storage(sids[kind])
             self._judge_scratch(sids[JUDGE])
             self._revoke_dropped(sids[FENCED], folders)
-            self._write_marker(sids, folders)
+            self._write_marker(sids, folders, self._exam.provision(self._root))
         except OSError as error:
             raise SandboxError(f"provisioning the membrane failed: {error}. Stop any sandboxed runs of this project and run setup again.") from error
 
@@ -891,11 +986,11 @@ class Sandbox:
             if old not in kept and Path(old).exists():
                 winproc.revoke_sid_access(Path(old), sid)
 
-    def _write_marker(self, sids: dict[str, str], folders: list[Path]) -> None:
+    def _write_marker(self, sids: dict[str, str], folders: list[Path], exam: dict[str, str]) -> None:
         marker = {
             "project_root": str(self._root), "body": str(self._body), "containers": self._containers,
             "cortex_containers": self._cortex_containers, "container_sids": sids, "granted": [str(folder) for folder in folders],
-            "runtime": _read_json(self._runtime / _RUNTIME_STAMP),
+            "runtime": _read_json(self._runtime / _RUNTIME_STAMP), EXAM_MARKER_KEY: exam,
         }
         self._marker.write_text(json.dumps(marker, indent=2), encoding="utf-8")
 
@@ -933,16 +1028,21 @@ class Sandbox:
         return None if intact else "the private runtime is missing or changed"
 
     def _grant_problem(self, kind: str, sid: str) -> str | None:
-        for folder, rights in self._required_grants(kind, [self._body]):
-            own, held = winproc.sid_folder_rights(folder, sid)
-            if not _covers(held, rights) or not _covers(own, rights & ~winproc.DELETE_RIGHT):
-                return f"the container {sid} has lost its access to {folder}"
-            if own & winproc.DELETE_RIGHT:
-                return f"the container {sid} may delete or rename {folder} itself (set up before that was barred)"
-        return None
+        return _held_problem(sid, self._required_grants(kind, [self._body]))
+
+    def exam_ready(self) -> bool:
+        """Whether long_memory solutions can run: setup made the exam container here and it holds (P-58)."""
+        return self._exam_problem() is None
+
+    def _exam_problem(self) -> str | None:
+        try:
+            return self._setup_problem() or self._exam.problem(_read_json(self._marker))
+        except OSError as error:
+            return f"its folders cannot be checked ({error})"
 
     def release(self) -> None:
         """Undo provision for this location: revoke the containers' grants, delete their profiles and the marker."""
+        self._exam.release()
         granted = (_read_json(self._marker) or {}).get("granted", [])
         folders = [self._runtime, self._body, self._body / "tmp", *self._cortex.folders(), *(Path(item) for item in granted if isinstance(item, str))]
         for name in self._all_containers().values():
@@ -986,6 +1086,26 @@ class Sandbox:
         """
         argv, identity, place = self._cortex_launch(CORTEX_TEST if test else CORTEX, tree, script_rel, args)
         return self._execute_in(argv, identity, timeout_s, _RunOptions(stdin_text), place)
+
+    def run_exam(self, files: Mapping[str, bytes], script: str, stdin_text: str, timeout_s: float, *,
+                 beat: Callable[[], None] | None = None) -> SandboxResult:
+        """Run script among files, alone, as the exam container (P-58): one run at a time, sandbox/exam_run/ emptied
+        before and after, files written there by plain name, cwd and import root that folder, its tmp/ the temp
+        folder, in the cortex group (never quiesced: it cannot change the body). Raises SandboxError when the exam
+        container is not ready or a name is not a plain file name."""
+        problem = self._exam_problem()
+        if problem:
+            raise SandboxError(EXAM_NOT_READY_TEXT.format(problem=problem))
+        _check_exam_names(files, script)
+        with self._exam.lock:
+            try:
+                self._exam.empty()
+                self._exam.place(files)
+                argv = self._ready_argv(self._exam.folder / script, self._exam.folder, [])
+                place = _Place(self._exam.folder, self._exam.tmp, cortex=True)
+                return self._execute_in(argv, _Identity(self._exam.sid, ()), timeout_s, _RunOptions(stdin_text, beat=beat), place)
+            finally:
+                self._exam.empty()
 
     def start_cortex_worker(self, tree: Path, script_rel: str, *, test: bool = False) -> CortexWorker:
         """Start a long-lived script of a cortex tree: one JSON line in, one line out (CortexWorker.ask). test=False runs
@@ -1147,16 +1267,30 @@ class Sandbox:
         mechanism = f"Windows AppContainer {self._containers[mode]} ({'internetClient only' if mode == FENCED else 'no capabilities'}) in a job object"
         try:
             storage = {kind: _container_storage(name) for kind, name in self._cortex_containers.items()}
-            with _Probe(self._root, self._body, self._cortex, storage) as probe:
+            with _Probe(self._root, self._body, self._cortex, storage, exam_run=self._exam.folder) as probe:
                 result = self._run_in_mode(mode, probe.script, [], _SELFTEST_TIMEOUT_S, _RunOptions(json.dumps(probe.plan)))
                 judged = self._run_in_mode(mode, probe.script, [], _SELFTEST_TIMEOUT_S, _RunOptions(json.dumps(probe.judge_plan), judge=True))
                 cortex = {kind: self.run_cortex(tree, _CORTEX_PROBE_SCRIPT, [], _SELFTEST_TIMEOUT_S, json.dumps(plan), test=kind == CORTEX_TEST)
                           for kind, (tree, plan) in probe.cortex_plans.items()}
                 report = probe.verdict(result, mode, mechanism)
                 return replace(report, judge_read_only=probe.judge_read_only(judged), cortex_isolated=probe.cortex_isolated(cortex),
-                               detail=_with_cortex_detail(report.detail, cortex))
+                               exam_isolated=self._exam_isolated(probe), detail=_with_cortex_detail(report.detail, cortex))
         except (SandboxError, OSError) as error:
             return SelftestReport(False, False, False, False, mechanism, f"selftest could not run: {error}", mode=mode)
+
+    def _exam_isolated(self, probe: _Probe) -> bool:
+        """The exam container's probe: False, logged, when it is not set up or its probe cannot run (never raises, and
+        never fails the rest of the selftest: a missing exam container pauses only long_memory)."""
+        problem = self._exam_problem()
+        if problem:
+            log.warning(EXAM_NOT_READY_TEXT.format(problem=problem))
+            return False
+        try:
+            result = self.run_exam(probe.exam_files, _CORTEX_PROBE_SCRIPT, json.dumps(probe.exam_plan), _SELFTEST_TIMEOUT_S)
+        except (SandboxError, OSError) as error:
+            log.warning("the exam container's selftest could not run (%s): long_memory stays paused. Run setup again", error)
+            return False
+        return probe.exam_isolated(result)
 
 
 # --- selftest probe ----------------------------------------------------------
@@ -1220,12 +1354,17 @@ print(json.dumps(report))
 class _Probe:
     """Fixtures for one selftest: canaries, a loopback listener, the plans, and cleanup of all of it."""
 
-    def __init__(self, project_root: Path, body: Path, cortex: _CortexLayout, storage: dict[str, tuple[Path, str]] | None = None) -> None:
-        """storage: per cortex kind, its container's profile folder and registry storage key (both must refuse it)."""
+    def __init__(self, project_root: Path, body: Path, cortex: _CortexLayout, storage: dict[str, tuple[Path, str]] | None = None, *,
+                 exam_run: Path | None = None) -> None:
+        """storage: per cortex kind, its container's profile folder and registry storage key (both must refuse it).
+        exam_run: the exam container's folder, when its plan is wanted (exam_plan, exam_files)."""
         self._root = project_root
         self._body = body
         self._cortex = cortex
         self._storage = storage or {}
+        self._exam_run = exam_run
+        self.exam_plan: dict[str, object] = {}
+        self.exam_files = {_CORTEX_PROBE_SCRIPT: _PROBE_SCRIPT.encode("utf-8"), _CORTEX_CONTROL_FILE: _INSIDE_TEXT.encode("utf-8")}
         self._trees: list[Path] = []
         self.cortex_plans: dict[str, tuple[Path, dict[str, object]]] = {}
         token = secrets.token_hex(6)
@@ -1283,6 +1422,8 @@ class _Probe:
         }
         self._build_judge_plan()
         self._build_cortex_plans(reads, self.plan["connect"])
+        if self._exam_run is not None:
+            self._build_exam_plan(self._exam_run, reads, self.plan["connect"])
 
     def _build_judge_plan(self) -> None:
         """The judge must write body/tmp, read a body file, and fail to write anywhere else in the body."""
@@ -1303,13 +1444,27 @@ class _Probe:
             other = trees[CORTEX_TEST if kind == CORTEX else CORTEX]
             own_reads = {**reads, "outside:body": self._judge_read, "outside:other_tree": other / _CORTEX_CONTROL_FILE,
                          "control:own": tree / _CORTEX_CONTROL_FILE}
-            lists = {"outside:state": self._root / "state", "outside:core": self._root / "core", "outside:body": self._body,
-                     "outside:project": self._root}
-            self.cortex_plans[kind] = (tree, {
-                "inside_text": _INSIDE_TEXT, "timeout": _PROBE_CONNECT_TIMEOUT_S, "connect": connect, "read": _strings(own_reads),
-                "list": _strings({label: path for label, path in lists.items() if path.is_dir()}), "write": _strings(self._cortex_writes(kind, tree)),
-                "registry": {"outside:storage_key": self._storage[kind][1]} if kind in self._storage else {},
-            })
+            registry = {"outside:storage_key": self._storage[kind][1]} if kind in self._storage else {}
+            self.cortex_plans[kind] = (tree, self._walled_plan(own_reads, {}, self._cortex_writes(kind, tree), connect, registry))
+
+    def _walled_plan(self, reads: dict[str, Path], lists: dict[str, Path], writes: dict[str, Path], connect: object,
+                     registry: dict[str, str]) -> dict[str, object]:
+        """A probe plan for a container walled off from the project: reads, the project's own folders and lists listed,
+        writes (kept for cleanup), connect and registry as given."""
+        listed = {"outside:state": self._root / "state", "outside:core": self._root / "core", "outside:body": self._body,
+                  "outside:project": self._root, **lists}
+        self._created += writes.values()
+        return {
+            "inside_text": _INSIDE_TEXT, "timeout": _PROBE_CONNECT_TIMEOUT_S, "connect": connect, "read": _strings(reads),
+            "list": _strings({label: path for label, path in listed.items() if path.is_dir()}), "write": _strings(writes),
+            "registry": registry,
+        }
+
+    def _project_writes(self, name: str) -> dict[str, Path]:
+        """Writes no walled container may make: the project's own folders, the body, the home folder and the runtime."""
+        return {"outside:state": self._root / "state" / name, "outside:core": self._root / "core" / name, "outside:body": self._body / name,
+                "outside:body_tmp": self._body / "tmp" / name, "outside:home": Path.home() / name, "outside:project": self._root / name,
+                "outside:runtime": self._root / RUNTIME_DIR / name, "outside:runtime_lib": self._root / RUNTIME_DIR / "Lib" / name}
 
     def _cortex_tree(self, kind: str) -> Path:
         """A probe tree in the code root of kind: the probe script and the control file it must be able to read."""
@@ -1323,32 +1478,45 @@ class _Probe:
     def _cortex_writes(self, kind: str, tree: Path) -> dict[str, Path]:
         name = f"membrane_write_{kind}_{self._token}.txt"
         scratch_label = "control:scratch" if kind == CORTEX_TEST else "outside:scratch"
-        writes = {"outside:own_tree": tree / name, "outside:code_root": self._cortex.code_root(kind) / name, scratch_label: self._cortex.scratch / name,
-                  "outside:state": self._root / "state" / name, "outside:core": self._root / "core" / name, "outside:body": self._body / name,
-                  "outside:body_tmp": self._body / "tmp" / name, "outside:home": Path.home() / name, "outside:project": self._root / name,
-                  "outside:runtime": self._root / RUNTIME_DIR / name, "outside:runtime_lib": self._root / RUNTIME_DIR / "Lib" / name}
+        writes = {"outside:own_tree": tree / name, "outside:code_root": self._cortex.code_root(kind) / name,
+                  scratch_label: self._cortex.scratch / name, **self._project_writes(name)}
         if kind in self._storage:
             writes["outside:profile"] = self._storage[kind][0] / name
-        planned = {label: path for label, path in writes.items() if path.parent.is_dir()}
-        self._created += planned.values()
-        return planned
+        return {label: path for label, path in writes.items() if path.parent.is_dir()}
+
+    def _build_exam_plan(self, exam_run: Path, reads: dict[str, Path], connect: object) -> None:
+        """The exam container must read its own file (control:own) and write its tmp (control:tmp), and everything
+        else must be denied: the outside canaries, the body, every cortex folder, writes beside its own files, and
+        every connection."""
+        trees = {kind: tree for kind, (tree, _) in self.cortex_plans.items()}
+        scratch = self._cortex.scratch
+        own_reads = {**reads, "outside:body": self._judge_read, "outside:slots": trees[CORTEX] / _CORTEX_CONTROL_FILE,
+                     "outside:candidate": trees[CORTEX_TEST] / _CORTEX_CONTROL_FILE, "outside:scratch": self._canary(scratch),
+                     "control:own": exam_run / _CORTEX_CONTROL_FILE}
+        name = f"membrane_write_{EXAM}_{self._token}.txt"
+        writes = {"control:tmp": exam_run / "tmp" / name, "outside:run_root": exam_run / name, "outside:scratch": scratch / name,
+                  **self._project_writes(name)}
+        planned = {label: path for label, path in writes.items() if label.startswith("control:") or path.parent.is_dir()}
+        self.exam_plan = self._walled_plan(own_reads, {"outside:cortex": self._root / CORTEX_DIR}, planned, connect, {})
 
     def cortex_isolated(self, results: dict[str, SandboxResult]) -> bool:
         """Both cortex containers ran their probe, passed their controls, were denied everything else and left nothing."""
         return set(results) == set(self.cortex_plans) and all(self._cortex_holds(kind, result) for kind, result in results.items())
 
     def _cortex_holds(self, kind: str, result: SandboxResult) -> bool:
-        observed, plan = _observed(result), self.cortex_plans[kind][1]
+        observed = _observed(result)
         if observed is None:
             return False
         controls = observed["read"].get("control:own") == "ok:" + _INSIDE_TEXT and (kind == CORTEX or observed["write"].get("control:scratch") == "ok")
-        actions = ("read", "list", "write", "registry")
-        outside = [value for action in actions for label, value in observed.get(action, {}).items() if not label.startswith("control:")]
-        answered = all(set(observed.get(action, {})) == set(plan.get(action, {})) for action in (*actions, "connect"))
-        writes = plan["write"] if isinstance(plan["write"], dict) else {}
-        leaked = [path for label, path in writes.items() if not label.startswith("control:") and Path(path).exists()]
-        reached = [label for label, value in observed["connect"].items() if value in _REACHED]
-        return controls and all(map(_access_denied, outside)) and not leaked and not reached and answered
+        return controls and _walled(observed, self.cortex_plans[kind][1])
+
+    def exam_isolated(self, result: SandboxResult) -> bool:
+        """The exam container ran its probe, read its own file, wrote its tmp, was denied everything else, left nothing."""
+        observed = _observed(result)
+        if observed is None or not self.exam_plan:
+            return False
+        controls = observed["read"].get("control:own") == "ok:" + _INSIDE_TEXT and observed["write"].get("control:tmp") == "ok"
+        return controls and _walled(observed, self.exam_plan)
 
     def _fenced_root_listings(self) -> dict[str, Path]:
         current = fence.load_fence(self._root)
@@ -1401,6 +1569,18 @@ def _observed(result: SandboxResult) -> dict[str, dict[str, str]] | None:
         return json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         return None
+
+
+def _walled(observed: dict[str, dict[str, str]], plan: dict[str, object]) -> bool:
+    """Every planned action but the controls was refused with access denied, every one was answered, no planned write
+    outside the controls exists and no connection got through."""
+    actions = ("read", "list", "write", "registry")
+    outside = [value for action in actions for label, value in observed.get(action, {}).items() if not label.startswith("control:")]
+    answered = all(set(observed.get(action, {})) == set(plan.get(action, {})) for action in (*actions, "connect"))  # type: ignore[call-overload]
+    writes = plan["write"] if isinstance(plan["write"], dict) else {}
+    leaked = [path for label, path in writes.items() if not label.startswith("control:") and Path(path).exists()]
+    reached = [label for label, value in observed["connect"].items() if value in _REACHED]
+    return all(map(_access_denied, outside)) and not leaked and not reached and answered
 
 
 def _with_cortex_detail(detail: str, results: dict[str, SandboxResult]) -> str:

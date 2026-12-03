@@ -44,6 +44,7 @@ from unittest import mock
 
 import org_helpers
 from org_helpers import TEST_ROOT, FakeFence, FakeResult, FakeSandbox, ScriptedClient, Step, fast_settings, finish, make_runner, tool
+from org_test_root import ensure_test_root
 from test_org_hostile_names import HIDDEN, READ_ONLY, SYSTEM, deep_folder, lock_out, raw, raw_write, set_attributes
 from test_org_hostile_walk import OWNER_RIGHTS_LOCKOUT, create_file_with_sddl
 from test_org_integrity_helpers import make_junction, remove_tree, write_same_size_keep_mtime
@@ -817,7 +818,7 @@ def honest_baseline(runner: Runner) -> None:
 def template_project() -> Path:
     """A born project with one honest kept wake, built once per test process and copied for every scene."""
     if not _TEMPLATE:
-        TEST_ROOT.mkdir(exist_ok=True)
+        ensure_test_root()
         folder = Path(tempfile.mkdtemp(prefix="harness_template_", dir=TEST_ROOT))
         atexit.register(remove_tree, folder)
         with mock.patch.object(org_helpers, "FakeSandbox", HarnessSandbox):
@@ -856,14 +857,14 @@ class Pending:
 class Scene:
     """One throwaway organism for one plan: hooks on the core, the ledger the guarantees read, the story of the run.
 
-    Use as a context manager. Without runner, the template is copied under .testtmp; with runner (the membrane tests),
+    Use as a context manager. Without runner, the template is copied under the test temp root; with runner (the membrane tests),
     the given organism is watched and its folders are left alone.
     """
 
     def __init__(self, plan: Plan, runner: Runner | None = None, sandbox: object | None = None) -> None:
         self.plan = plan
         self._given = (runner, sandbox) if runner is not None else None
-        TEST_ROOT.mkdir(exist_ok=True)
+        ensure_test_root()
         self.root = Path(tempfile.mkdtemp(prefix=f"harness_{plan.seed}_", dir=TEST_ROOT))
         self._stack = contextlib.ExitStack()
         self.story: list[str] = []

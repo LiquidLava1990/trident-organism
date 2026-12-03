@@ -53,8 +53,8 @@ class OldRecordTests(ExamBookCase):
 class NonceSourceTests(unittest.TestCase):
     def test_graded_nonces_do_not_come_from_the_exam_rng(self) -> None:
         with mock.patch.object(dialects, "admission_problem", return_value=None):
-            first = novelty.pick(released(), 1, random.Random(9), set(), 2)[0]
-            second = novelty.pick(released(), 1, random.Random(9), set(), 2)[0]
+            first = novelty.pick(released(), 1, random.Random(9), set(), 2, admissible=False)[0]
+            second = novelty.pick(released(), 1, random.Random(9), set(), 2, admissible=False)[0]
         self.assertEqual((first.family, first.dropped, first.seed), (second.family, second.dropped, second.seed))
         self.assertNotEqual(first.nonces, second.nonces)
 
@@ -64,7 +64,7 @@ class SittingBoundTests(unittest.TestCase):
         data = released()
         refusal = f"{dialects.NO_TELLING_INPUT} ignoring cap from the manual (nonce 4)"
         with mock.patch.object(dialects, "admission_problem", side_effect=[refusal, None]) as admit:
-            items = novelty.pick(data, 1, random.Random(5), set(), 2)
+            items = novelty.pick(data, 1, random.Random(5), set(), 2, admissible=False)
         self.assertEqual(admit.call_count, 2, "one call retires it, the next signature is admitted")
         self.assertEqual(len(data[novelty.NOVELTY_UNUSABLE]), 1)  # type: ignore[arg-type]
         self.assertEqual(len(items), 1)
@@ -73,7 +73,7 @@ class SittingBoundTests(unittest.TestCase):
         clock = iter([0.0, 10.0, novelty.SITTING_SECONDS + 1.0] + [novelty.SITTING_SECONDS + 2.0] * 50)
         with mock.patch.object(dialects, "admission_problem", return_value="refused") as admit, \
                 mock.patch.object(novelty, "time", SimpleNamespace(monotonic=lambda: next(clock))):
-            items = novelty.pick(released(), 2, random.Random(5), set(), 2)
+            items = novelty.pick(released(), 2, random.Random(5), set(), 2, admissible=False)
         self.assertEqual(items, [])
         self.assertLess(admit.call_count, 3)
 
@@ -86,15 +86,15 @@ class LevelTotalTests(ExamBookCase):
         write_state(self.paths.state / WORLD_STATE, {"exams": 1, "families": rows,
                                                      "reserved": {newcomer: {"met_exam": 1, "first_passed": True}}})
         total = self.book.level_total()
-        self.assertEqual(world_status(self.paths)["level_total"], total)
-        self.assertIn(f"level total {total}", world_text(self.paths))
+        self.assertEqual(world_status(self.paths, admissible=True)["level_total"], total)
+        self.assertIn(f"level total {total}", world_text(self.paths, admissible=True))
 
     def test_only_reserved_families_never_met_are_held_back(self) -> None:
         """The dashboard says how many reserved families still wait for a first meeting: a met one waits no more."""
         reserved = world.families("reserved")
         write_state(self.paths.state / WORLD_STATE, {"exams": 1, "families": {},
                                                      "reserved": {reserved[0]: {"met_exam": 1, "first_passed": True}}})
-        self.assertEqual(world_status(self.paths)["reserved_waiting"], len(reserved) - 1)
+        self.assertEqual(world_status(self.paths, admissible=True)["reserved_waiting"], len(reserved) - 1)
 
 
 if __name__ == "__main__":

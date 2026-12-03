@@ -1,6 +1,6 @@
 """End-to-end tests of the membrane on this machine.
 
-Everything runs against a throwaway project under .testtmp whose folder names
+Everything runs against a throwaway project under the test temp root (org_test_root) whose folder names
 contain spaces, with its own runtime copy, AppContainer profiles and body.
 setUpModule provisions it once; tearDownModule releases the profiles and
 grants and deletes the folder.
@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+from org_test_root import TEST_ROOT
 from test_org_integrity_helpers import make_junction, remove_tree
 
 from core import fence, winproc
@@ -30,7 +31,7 @@ from core.snapshot import BodyRepo, resolve_git
 from core.winproc import RawHandle, remove_raw
 
 PROJECT = Path(__file__).resolve().parent.parent
-TEST_TMP = PROJECT / ".testtmp"
+TEST_TMP = TEST_ROOT  # the AI Test Temporary folder (org_test_root, owner rule R47)
 
 
 class _Fixture:

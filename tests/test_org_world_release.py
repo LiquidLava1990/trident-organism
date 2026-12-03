@@ -38,7 +38,7 @@ class ReleaseTests(ExamBookCase):
         levels = self.book.levels()
         self.assertEqual({name: levels.get(name) for name in met}, dict.fromkeys(met, 1))
         self.assertNotIn(STAGED, levels, "staged_build keeps its own chain")
-        status = world_status(self.paths)
+        status = world_status(self.paths, admissible=True)
         self.assertTrue(set(met) <= set(status["families"]))  # type: ignore[arg-type]
         self.assertTrue(set(met) <= set(status["breadth"]["levels"]))  # type: ignore[index]
         self.book.open_exam(3)

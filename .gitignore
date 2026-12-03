@@ -4,6 +4,8 @@ sandbox/
 logs/
 /cortex/
 .testtmp/
+suite_tmp/
+SELFAPPLY_SUITE_COPY
 __pycache__/
 *.pyc
 .cc/

@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from core.world.common import Variant, drop_variants, find_input, steps_of_three, unlocked, without
-from core.world.engine import FamilyDef, GenerationError, JsonValue
+from core.world.engine import DialectHooks, FamilyDef, GenerationError, JsonValue
 
 SCHEDULE = (("base", 1), ("at", 1), ("not", 3), ("next", 5), ("left", 7), ("either", 9), ("before", 11), ("gap", 13),
             ("xor", 15))
@@ -44,6 +44,11 @@ PUZZLE_DRAWS = 20
 WITNESS_TRIES = 12
 HELD_SPREAD = 4
 HELD_CLUES = 24
+# The highest level P59 dialects are proven fair at (P-59 coverage test). A dialect rule binds only where the first
+# solution the search finds without its clues is not the true one: each binds on 20 to 40 percent of draws, so rule U
+# (every rule and pair binding at once) keeps 2 to 5 percent at L7 and none from L9 (seeds 1 to 3). Puzzles whose
+# dialect clues come last, trimmed to the clues they need, or one held kind per draw, keep no more (measured).
+DIALECT_TOP = 5
 RULE_MARKS = {"base": "same person", "at": "is at position", "not": "different people", "next": "next to each other",
               "left": "immediately left of", "either": "one of", "before": "somewhere left of",
               "gap": "exactly one position between", "xor": "exactly one of these"}
@@ -379,4 +384,5 @@ FAMILY: FamilyDef[GridSpec] = FamilyDef(
     hidden_count=hidden_count,
     witnesses=witnesses,
     reserved=True,
+    dialect=DialectHooks(top=DIALECT_TOP),
 )

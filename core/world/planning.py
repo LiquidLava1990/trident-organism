@@ -24,7 +24,9 @@ from itertools import islice
 from typing import Iterator
 
 from core.world.common import Variant, drop_variants, steps_of_three, unlocked, without
-from core.world.engine import INVALID, WRONG_ANSWER, WRONG_TYPE, FamilyDef, GenerationError, JsonValue, canonical
+from core.world.engine import (
+    INVALID, WRONG_ANSWER, WRONG_TYPE, DialectHooks, FamilyDef, GenerationError, JsonValue, canonical,
+)
 
 SCHEDULE = (("base", 1), ("delete", 1), ("negative", 3), ("conditional", 5), ("cost", 7), ("forbidden", 9), ("energy", 11),
             ("milestones", 13), ("unlock", 15))
@@ -601,4 +603,7 @@ FAMILY: FamilyDef[PlanSpec] = FamilyDef(
     hidden_count=hidden_count,
     witnesses=witnesses,
     reserved=True,
+    dialect=DialectHooks(excluded=(  # P-59: no P59 dialects
+        "the goal and bound in x are solved by the manual, so ignored rules only relax; solved by the "
+        "office, x would name the dialect")),
 )

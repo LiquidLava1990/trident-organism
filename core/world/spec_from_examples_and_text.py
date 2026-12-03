@@ -20,7 +20,7 @@ import random
 from dataclasses import dataclass, replace
 
 from core.world.common import Variant, drop_variants, rule_witnesses, steps_of_three, unlocked, without
-from core.world.engine import FamilyDef, GenerationError, JsonValue
+from core.world.engine import DialectHooks, FamilyDef, GenerationError, JsonValue
 
 SCHEDULE = (("base", 1), ("fee", 1), ("bulk", 3), ("kind", 5), ("round", 7), ("express", 9), ("cap", 11), ("minimum", 13),
             ("coupon", 15))
@@ -265,4 +265,7 @@ FAMILY: FamilyDef[TariffSpec] = FamilyDef(
     hidden_count=hidden_count,
     witnesses=witnesses,
     reserved=True,
+    dialect=DialectHooks(excluded=(  # P-59: no P59 dialects
+        "x holds its own priced examples: priced by the manual the office has no answer, priced by the "
+        "office x names the dialect")),
 )

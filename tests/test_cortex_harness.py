@@ -23,6 +23,7 @@ from pathlib import Path
 from unittest import mock
 
 from org_cortex_helpers import SUITE_CORTEX, LocalWorker, install_seed_slot, refuse_on_host, worker_starter
+from org_test_root import TEST_ROOT, ensure_test_root
 from test_sandbox import _Fixture
 
 from core.cortex_contract import HOOKS, load_fixtures
@@ -33,7 +34,7 @@ from core.settings import Paths
 PROJECT = Path(__file__).resolve().parent.parent
 HARNESS = PROJECT / "core" / "cortex_harness.py"
 HARNESS_NAME = "_harness.py"
-LOCAL_TMP = PROJECT / ".testtmp"
+LOCAL_TMP = TEST_ROOT  # the AI Test Temporary folder (org_test_root, owner rule R47)
 FIXTURE = _Fixture()
 
 MANIFEST = {"hooks": {name: {"module": "policies.fake", "function": name, "interface": 1}
@@ -124,10 +125,10 @@ def request(request_id: object, hook: str, payload: object = None) -> str:
 
 
 class _LocalCase(unittest.TestCase):
-    """Each test gets its own tree in .testtmp, removed after it."""
+    """Each test gets its own tree under the test temp root, removed after it."""
 
     def tree(self, **options: object) -> Path:
-        LOCAL_TMP.mkdir(exist_ok=True)
+        ensure_test_root()
         tree = make_tree(LOCAL_TMP, **options)
         self.addCleanup(shutil.rmtree, tree, True)
         return tree
@@ -275,7 +276,7 @@ class NeverImportedTests(unittest.TestCase):
         self.assertEqual(_host_runs(probe), [(5, "bare: [sys.executable, '-I', str(tree / 'x.py')]")])
 
     def probe(self, source: str) -> Path:
-        LOCAL_TMP.mkdir(exist_ok=True)
+        ensure_test_root()
         probe = LOCAL_TMP / f"reach_{secrets.token_hex(4)}.py"
         self.addCleanup(probe.unlink, True)
         probe.write_text(source, encoding="utf-8")
@@ -287,7 +288,7 @@ class HostGuardTests(unittest.TestCase):
     that holds its code, and the cortex workers the tests get are the real container's."""
 
     def test_a_suite_copy_refuses_the_seed_on_the_host_and_serves_it_from_the_container(self) -> None:
-        LOCAL_TMP.mkdir(exist_ok=True)
+        ensure_test_root()
         slot = install_seed_slot(Paths(LOCAL_TMP / f"guard_{secrets.token_hex(4)}"))
         self.addCleanup(shutil.rmtree, slot.parent.parent.parent, True)
         fake = make_tree(LOCAL_TMP)

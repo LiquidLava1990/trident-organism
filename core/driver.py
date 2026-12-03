@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from core.alarms import DRIVER_FLAT, FLAT, QUARANTINE, evaluate, open_alarms, quarantine_measure, save_json
+from core import exam_memory
 from core.cortex_contract import HOOKS
 from core.cortex_host import KERNEL_LINE, PolicyHost, close_host, cortex_text
 from core.errors import ModelRequestError, SeedError
@@ -499,6 +500,15 @@ def _dumped(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
+def _dossier_redactor(paths: Paths) -> Callable[[list[str]], list[str]]:
+    """What withholds the lines quoting a kept long_memory dossier (exam_memory.redact; P-58). A ledger that exists
+    but cannot be read withholds every line: which names it keeps cannot be known."""
+    ledger = exam_memory.read_ledger(paths.long_memory)
+    if ledger is None:
+        return lambda lines: [exam_memory.WITHHELD for _ in lines]
+    return lambda lines: exam_memory.redact(lines, ledger)
+
+
 class DriverView:
     """Everything the Driver is shown, one capped part at a time. A part that fails says so instead."""
 
@@ -526,7 +536,8 @@ class DriverView:
             ("Open alarms", self.alarms, False),
             ("Core changes: pending proposals, the change under watch, recent results and rollbacks",
              lambda: driver_text(self._org.paths, self._org.settings.storage.jsonl_max_bytes), False),
-            ("The World: level and pass rate per family, novelty and reliability", lambda: world_text(self._org.paths), False),
+            ("The World: level and pass rate per family, novelty and reliability",
+             lambda: world_text(self._org.paths, admissible=self._org.settings.world.admissible_dialects), False),
             ("Owner ratings (thumbs on chat answers and outbox items), newest last", lambda: ratings_text(self._org.paths), True),
             ("Owner messages, newest last", self.owner, True),
             ("Your past directions and interventions, with what followed", self.past, True),
@@ -586,13 +597,16 @@ class DriverView:
         rows = [row for row in self._org.journal.history.tail(FLIGHT_WAKES) if row.get("verdict") == "IDLE" or row.get("ended")]
         wakes = [wake for wake in (row.get("wake") for row in rows) if isinstance(wake, int)]
         steps = self._org.flight.lines_of(wakes, MAIN_SESSION, FLIGHT_LINES_SHOWN) if wakes else {}  # the files read once
-        return "\n".join(self._ending(row, steps.get(row.get("wake"), [])) for row in rows)  # type: ignore[arg-type]
+        withhold = _dossier_redactor(self._org.paths)
+        return "\n".join(self._ending(row, steps.get(row.get("wake"), []), withhold) for row in rows)  # type: ignore[arg-type]
 
     @staticmethod
-    def _ending(row: dict[str, object], steps: list[str]) -> str:
+    def _ending(row: dict[str, object], steps: list[str], withhold: Callable[[list[str]], list[str]]) -> str:
+        """One wake's ending; every line quoting a kept long_memory dossier withheld (P-58)."""
         wake = row.get("wake")
         how = f"ended without finish: {row['ended']}" if row.get("ended") else "ended with finish and changed nothing"
-        shown = "\n".join(f"  {_capped(line, SHORT_CAP)}" for line in steps) or "  (the flight recorder kept no step of it)"
+        how = withhold([how])[0]
+        shown = "\n".join(f"  {_capped(line, SHORT_CAP)}" for line in withhold(steps)) or "  (the flight recorder kept no step of it)"
         return f"- wake {wake} ({row.get('verdict')}, {row.get('steps')} steps): {_capped(how, SHORT_CAP)}\n{shown}"
 
     def loops(self) -> str:

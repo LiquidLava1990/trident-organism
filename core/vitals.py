@@ -20,11 +20,18 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from core.confine import is_inside_body
-from core.settings import OPTION_SPECS, REWARD_CHECKS, REWARD_WORLD, BudgetSettings, UrgeSettings
+from core.settings import (
+    BODY_FOLDERS, BODY_ROOT_FILES, OPTION_SPECS, REWARD_CHECKS, REWARD_WORLD, BudgetSettings, UrgeSettings,
+)
 
 AREAS = ("body", "self", "memory", "downloads")
 UNSNAPSHOTTED = ("downloads", "world", "inbox", "outbox", "tmp", "memory/store")
 NEVER_REVERTED_PARTS = ("memory/store", "tmp")
+LOOSE_FILES = "loose_files"  # a parts-walk count, not bytes: files at the root outside the layout, tmp_* outside tmp/
+COUNTED_PARTS = frozenset({LOOSE_FILES})  # parts the walk counts files of (1 each) instead of adding their sizes
+LAYOUT_NAMES = frozenset(name.split("/", 1)[0].casefold() for name in (*BODY_FOLDERS, *BODY_ROOT_FILES))
+SCRATCH_PREFIX = "tmp_"  # a file named like this belongs in tmp/
+SCRATCH_FOLDER = "tmp"
 SEED_WALK_SECONDS = 5.0
 WALK_FACTOR = 2.0  # a size walk gets this many times its last complete walk, never under budgets.walk_seconds
 WALK_CAP_S = float(OPTION_SPECS["walk_seconds"].high)  # and never more than the top of the walk_seconds range
@@ -36,6 +43,12 @@ WALK_CUT_TEXT = ("the last walk of your body was cut short, so the sizes are the
 WALK_PARTS = "parts"  # the WalkBook name of the whole-body walk (each budget area has its own)
 KEPT = "KEPT"
 REVERTED = "REVERTED"
+TIDY = "TIDY"  # the reflex urge that asks the organism to sort its loose files (_tidy_urge)
+NO_TIDY_SEEN = 1_000_000  # since_tidy when the history rows read hold no TIDY: above any tidy_gap (owner maximum 1000)
+TIDY_WHY = ("{loose} loose files clutter your body (at or above tidy_at {tidy_at}): files at the body root outside its "
+            "layout and tmp_* files outside tmp/. Sort what you keep into named tools (in self/ or work/), delete the "
+            "rest, and set yourself a way to stay tidy: write throwaway scripts in tmp/ (emptied for you), or add a "
+            'janitor loop in self/loops/ with the trigger "loose_files >= {tidy_at}"')
 VOIDED = "VOIDED"  # a wake the model node disrupted, or the runner stopped in: the node's fault, never evidence (core.node_watch)
 BETTER = "BETTER"
 STAGNATION_SINCE = {REWARD_WORLD: "since an exam last paid you (checks earn nothing)", REWARD_CHECKS: "since the last BETTER verdict"}
@@ -61,7 +74,7 @@ def areas_of(relative: str) -> tuple[str, ...]:
 class _Walk:
     """Regular files under a root, never following links or junctions, skipping some folders, until deadline,
     touching beat at most every WALK_BEAT_S so a long walk is never taken for a hang. cut is True when the deadline
-    stopped it before every folder was seen."""
+    stopped it before every folder was seen; root_seen is True once the root folder itself was scanned."""
 
     def __init__(self, where: tuple[Path, frozenset[str]], deadline: float, clock: Callable[[], float], beat: Callable[[], None]) -> None:
         self._root, self._skip = where
@@ -69,6 +82,7 @@ class _Walk:
         self._clock = clock
         self._beat = beat
         self.cut = False
+        self.root_seen = False
 
     def files(self) -> Iterator[tuple[Path, int]]:
         stack = [self._root]
@@ -82,6 +96,7 @@ class _Walk:
                 self._beat()
                 beaten = now
             files, folders = _scan(stack.pop(), self._skip)
+            self.root_seen = True  # the root is the first folder popped
             stack.extend(folders)
             yield from files
 
@@ -111,10 +126,22 @@ def _area_walk(body: Path, area: str) -> tuple[Path, frozenset[str]]:
     return body, frozenset(os.path.normcase(str(body / prefix)) for prefix in UNSNAPSHOTTED)
 
 
+def _is_loose(relative: str) -> bool:
+    """Whether a body-relative file is clutter: directly at the root, or directly inside a root folder, under a root
+    name outside the layout (so shoving loose files into one new folder still counts them), or named tmp_* anywhere
+    but under tmp/. Case never matters (the body is on Windows)."""
+    segments = relative.casefold().split("/")
+    if len(segments) <= 2 and segments[0] not in LAYOUT_NAMES:
+        return True
+    return segments[-1].startswith(SCRATCH_PREFIX) and segments[0] != SCRATCH_FOLDER
+
+
 def _parts_of(relative: str) -> Iterator[str]:
-    """The budget areas and never-reverted parts a body-relative path counts toward."""
+    """The budget areas, never-reverted parts and counted parts (COUNTED_PARTS) a body-relative path counts toward."""
     yield from areas_of(relative)
     yield from (part for part in NEVER_REVERTED_PARTS if _under(relative.lower(), part))
+    if _is_loose(relative):
+        yield LOOSE_FILES
 
 
 def _is_number(value: object) -> bool:
@@ -129,6 +156,16 @@ def _complete_walks(raw: dict[str, object]) -> dict[str, tuple[float, dict[str, 
         if _is_number(seconds) and isinstance(sizes, dict):
             walks[str(key)] = (float(seconds), {str(name): int(count) for name, count in sizes.items() if _is_number(count)})  # type: ignore[arg-type]
     return walks
+
+
+def _cut_figure(name: str, counted: int, last: int, root_seen: bool) -> int:
+    """What a cut walk reports for one name. A size is the larger of what it counted and the last complete walk, so a
+    cut walk never shrinks a budget. A file count (COUNTED_PARTS) is never kept high from a stale walk, or a tidied
+    body would go on reading as cluttered: it is the cut walk's own count once the root was scanned, else the last
+    complete count."""
+    if name not in COUNTED_PARTS:
+        return max(counted, last)
+    return counted if root_seen else last
 
 
 class WalkBook:
@@ -176,26 +213,29 @@ class WalkBook:
             return self._cut.get(self._key(root, part), "")
 
     def parts(self, body: Path, floor: float) -> dict[str, int]:
-        """Bytes per budget area plus the never-reverted parts in NEVER_REVERTED_PARTS, in one walk."""
-        return self._measure((body, frozenset()), floor, WALK_PARTS, dict.fromkeys((*AREAS, *NEVER_REVERTED_PARTS), 0), _parts_of)
+        """Bytes per budget area plus the never-reverted parts in NEVER_REVERTED_PARTS, and the file counts in
+        COUNTED_PARTS, in one walk."""
+        sizes = dict.fromkeys((*AREAS, *NEVER_REVERTED_PARTS, *sorted(COUNTED_PARTS)), 0)
+        return self._measure((body, frozenset()), floor, WALK_PARTS, sizes, _parts_of)
 
     def area(self, body: Path, area: str, floor: float) -> int:
         return self._measure(_area_walk(body, area), floor, area, {area: 0}, lambda relative: (area,))[area]
 
     def _measure(self, where: tuple[Path, frozenset[str]], floor: float, part: str, sizes: dict[str, int],
                  counts: Callable[[str], Iterable[str]]) -> dict[str, int]:
-        """One walk of where (a root and the folders to skip), adding each file's size to the names counts gives it."""
+        """One walk of where (a root and the folders to skip), adding each file's size to the names counts gives it
+        (1 instead of the size for a name in COUNTED_PARTS)."""
         root = where[0]
         started = self._clock()
         walk = self.walk(where, floor, part)
         for path, size in walk.files():
             for name in counts(path.relative_to(root).as_posix()):
-                sizes[name] += size
-        return self._settle(self._key(root, part), sizes, walk.cut, self._clock() - started)
+                sizes[name] += 1 if name in COUNTED_PARTS else size
+        return self._settle(self._key(root, part), sizes, walk, self._clock() - started)
 
-    def _settle(self, key: str, sizes: dict[str, int], cut: bool, took: float) -> dict[str, int]:
+    def _settle(self, key: str, sizes: dict[str, int], walk: _Walk, took: float) -> dict[str, int]:
         with self._lock:
-            if not cut:
+            if not walk.cut:
                 self._seconds[key] = took
                 self._keep_complete(key, took, sizes)
                 self._cut.pop(key, None)
@@ -206,7 +246,7 @@ class WalkBook:
                     "used are the larger of what it counted and the last complete walk, and the next walk gets more time")
             self._cut[key] = note
         log.warning(note)
-        return {name: max(count, last.get(name, 0)) for name, count in sizes.items()}
+        return {name: _cut_figure(name, count, last.get(name, 0), walk.root_seen) for name, count in sizes.items()}
 
     def _keep_complete(self, key: str, took: float, sizes: dict[str, int]) -> None:
         """Remember a complete walk, the newest last, at most WALKS_KEPT, and write them to the attached state file
@@ -230,12 +270,6 @@ WALKS = WalkBook()  # the core's one book of size walks: the referee, the vitals
 def measure_parts(body: Path, seconds: float) -> dict[str, int]:
     """Bytes per budget area plus the never-reverted parts, in one walk given at least `seconds` (WalkBook)."""
     return WALKS.parts(body, seconds)
-
-
-def measure_sizes(body: Path, seconds: float) -> dict[str, int]:
-    """Bytes per budget area in one walk of the body, given at least `seconds` (WalkBook)."""
-    parts = measure_parts(body, seconds)
-    return {area: parts[area] for area in AREAS}
 
 
 def measure_area(body: Path, area: str, seconds: float) -> int:
@@ -270,16 +304,24 @@ class SizeLedger:
         self._body = body
         self._lock = threading.Lock()
         self._sizes = dict.fromkeys(AREAS, 0)
+        self._loose = 0
 
     def remeasure(self, seconds: float) -> dict[str, int]:
-        sizes = measure_sizes(self._body, seconds)
+        """Bytes per budget area, in the one whole-body parts walk (measure_parts), which also counts the loose files."""
+        parts = measure_parts(self._body, seconds)
+        sizes = {area: parts[area] for area in AREAS}
         with self._lock:
-            self._sizes = sizes
+            self._sizes, self._loose = sizes, parts[LOOSE_FILES]
         return dict(sizes)
 
     def sizes(self) -> dict[str, int]:
         with self._lock:
             return dict(self._sizes)
+
+    def loose_files(self) -> int:
+        """The loose files the last remeasure counted (_is_loose)."""
+        with self._lock:
+            return self._loose
 
     def walk_cut(self) -> bool:
         """True when the last size walk of the body ran out of time (WalkBook.cut_note)."""
@@ -373,6 +415,12 @@ class EnergyMeter:
         self._tokens = 0
         self._unanswered = 0.0
         self._tools = 0.0
+        self._on_call: Callable[[], None] | None = None
+
+    def observe(self, on_call: Callable[[], None]) -> None:
+        """on_call runs at every model call counted from now on, main and lanes alike, as the call starts (so after
+        the calls before it and everything their replies did): the open exam's call budget (P-58)."""
+        self._on_call = on_call
 
     def add_unanswered(self, seconds: float) -> None:
         with self._lock:
@@ -385,6 +433,9 @@ class EnergyMeter:
     def add_call(self) -> None:
         with self._lock:
             self._calls += 1
+            on_call = self._on_call
+        if on_call is not None:
+            on_call()
 
     def add_seconds(self, seconds: float) -> None:
         with self._lock:
@@ -474,6 +525,7 @@ class HistorySummary:
     reverts_recent: int = 0
     stagnation: int = 0
     kept_since_exam: int = 0
+    since_tidy: int = NO_TIDY_SEEN  # counted wakes since the last TIDY wake; NO_TIDY_SEEN when the rows read hold none
     last_energy: Energy = Energy()
     energy_per_better: Energy | None = None
     recent_kinds: list[str] = field(default_factory=list)
@@ -488,6 +540,14 @@ def _trailing(records: list[dict[str, object]], stop: Callable[[dict[str, object
             break
         count += 1
     return count
+
+
+def _since_tidy(records: list[dict[str, object]]) -> int:
+    """Counted wakes since the last TIDY row; NO_TIDY_SEEN when the rows read hold none, so a tidy_gap longer than the
+    history window still fires (the window, not the organism, ran out)."""
+    if not any(record.get("urge") == TIDY for record in records):
+        return NO_TIDY_SEEN
+    return _trailing(records, lambda record: record.get("urge") == TIDY)
 
 
 def _paid(record: dict[str, object], reward: str) -> bool:
@@ -540,6 +600,7 @@ def summarize_history(records: list[dict[str, object]], pain_window: int, reward
         reverts_recent=sum(record.get("verdict") == REVERTED for record in records[-pain_window:]),
         stagnation=_trailing(records, lambda record: _paid(record, reward)),
         kept_since_exam=_kept_since_exam(records),
+        since_tidy=_since_tidy(records),
         last_energy=Energy(int(_spent(last, "model_calls")), _spent(last, "lane_seconds"), int(_spent(last, "tokens_out"))),
         energy_per_better=per_better,
         recent_kinds=kinds,
@@ -568,6 +629,8 @@ class Vitals:
     world_level: int | None = None
     world_pass_rate: float | None = None
     size_walk_cut: bool = False  # the last size walk of the body ran out of time (WalkBook.cut_note)
+    loose_files: int = 0  # files at the body root outside its layout, and tmp_* files outside tmp/ (_is_loose)
+    exam_pending: bool = False  # an exam is open or held: it is shown in the next wake whatever the urge
     time: str = field(default_factory=lambda: time.strftime("%Y-%m-%d %H:%M:%S"))
 
     def as_dict(self) -> dict[str, object]:
@@ -589,6 +652,8 @@ class Vitals:
             f"- energy: last wake {history.last_energy.model_calls} calls, {history.last_energy.lane_seconds} lane-s; per BETTER wake: {better}",
             f"- size: {sizes}",
             *walk,
+            f"- clutter: {self.loose_files} loose files (files at the body root outside its layout, and tmp_* files "
+            f"outside tmp/); loop signal {LOOSE_FILES}",
             f"- ram: core {self.ram.core_mb} MB ({self.ram.percent['core']}%), "
             f"peak of your processes last wake {self.ram.job_peak_mb} MB ({self.ram.percent['job']}%)",
             f"- unread_seeds: {len(self.unread_seeds)}",
@@ -601,9 +666,21 @@ class Urge:
     why: str
 
 
+def _tidy_urge(vitals: Vitals, policy: UrgeSettings) -> Urge | None:
+    """TIDY when urges.tidy_reflex is on, loose files reach tidy_at, tidy_gap counted wakes passed since the last TIDY
+    and no exam is open, held or due (so the exam loop keeps its wakes)."""
+    history = vitals.history
+    if not policy.tidy_reflex or vitals.loose_files < policy.tidy_at or history.since_tidy < policy.tidy_gap:
+        return None
+    exam_due = vitals.world_level is not None and history.kept_since_exam >= policy.exam_every
+    if exam_due or vitals.exam_pending:
+        return None
+    return Urge(TIDY, TIDY_WHY.format(loose=vitals.loose_files, tidy_at=policy.tidy_at))
+
+
 def select_reflex(vitals: Vitals, policy: UrgeSettings) -> Urge | None:
     """The reflexes of DESIGN.md sections 6 and 6b, first match wins: BIRTH, HEAL-REPAIR (or PRUNE after
-    repeated reverts), OWNER, PRUNE. None means no reflex fires and the wake goes to a loop (core.loops)."""
+    repeated reverts), OWNER, PRUNE, TIDY. None means no reflex fires and the wake goes to a loop (core.loops)."""
     history = vitals.history
     if vitals.journal_empty:
         return Urge("BIRTH", "your journal is empty: you have just been born")
@@ -617,7 +694,7 @@ def select_reflex(vitals: Vitals, policy: UrgeSettings) -> Urge | None:
     full = [area for area, percent in vitals.size_percent.items() if percent >= policy.prune_at_percent]
     if full:
         return Urge("PRUNE", f"size at or above {policy.prune_at_percent}% of budget in: {', '.join(full)}")
-    return None
+    return _tidy_urge(vitals, policy)
 
 
 def is_stagnant(vitals: Vitals, policy: UrgeSettings) -> bool:
@@ -635,4 +712,5 @@ def loop_signals(vitals: Vitals, policy: UrgeSettings, world_enabled: bool) -> d
         "unread_seeds": len(vitals.unread_seeds), "world_enabled": 1 if world_enabled else 0,
         "world_level": -1 if vitals.world_level is None else vitals.world_level,
         "size_percent_max": max(vitals.size_percent.values(), default=0.0),
+        LOOSE_FILES: vitals.loose_files, "tidy_at": policy.tidy_at,
     }

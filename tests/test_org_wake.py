@@ -115,6 +115,14 @@ class ContextTests(unittest.TestCase):
         self.assertNotIn("{max_lanes}", org.genome())
         self.assertIn(f"up to {org.settings.lanes.max_lanes} lanes", org.genome())
 
+    def test_vitals_know_a_pending_exam(self) -> None:
+        """P-58 B3: TIDY yields to a pending or held exam, so the vitals carry whether one is open."""
+        from unittest import mock
+        org = make_runner(self, ScriptedClient()).org
+        self.assertFalse(compute_vitals(org, HealthResult(True, "fine"), False).exam_pending)
+        with mock.patch.object(org.exams(), "pending", return_value={"exam": 1}):
+            self.assertTrue(compute_vitals(org, HealthResult(True, "fine"), False).exam_pending)
+
     def test_text_without_tool_gets_one_reminder(self) -> None:
         from core.llm import ModelReply
         client = ScriptedClient([ModelReply("thinking aloud", [], 10), ModelReply("still talking", [], 10)])

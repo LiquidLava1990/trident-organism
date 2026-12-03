@@ -28,6 +28,7 @@ from core.world import (
     engine,
     graph_search,
     logic_grid,
+    long_memory,
     long_reading,
     long_spec,
     negotiation_and_allocation,
@@ -89,6 +90,8 @@ _BUILT_IN_MODULES: tuple[ModuleType, ...] = (
     spec_from_examples_and_text, word_maths,
     # multi-sitting family (DESIGN.md section 9): reserved too
     staged_build,
+    # memory family (P-58): practice, stated and graded only through the core's ledger (core.exam_memory)
+    long_memory,
 )
 _REGISTRY: dict[str, FamilyDef[object]] = {module.FAMILY.name: module.FAMILY for module in _BUILT_IN_MODULES}  # type: ignore[attr-defined]
 _BUILT_IN = frozenset(_REGISTRY)
@@ -110,7 +113,8 @@ def droppable_rules(name: str) -> frozenset[str]:
 
 
 def families(kind: str = "all") -> list[str]:
-    """Family names, sorted and stable. kind: "all" (default), "practice" (never reserved) or "reserved"."""
+    """Family names, sorted and stable. kind: "all" (default), "practice" (never reserved, stated from a bare seed) or
+    "reserved". A ledger_only family is in "all" only: it joins practice through the core's ledger (core.novelty)."""
     if kind not in FAMILY_KINDS:
         raise InvalidKindError(
             f"family kind {kind!r} is not known. Use one of: {', '.join(FAMILY_KINDS)} "
@@ -119,7 +123,7 @@ def families(kind: str = "all") -> list[str]:
     if kind == "all":
         return sorted(_REGISTRY)
     want_reserved = kind == "reserved"
-    return sorted(name for name, family in _REGISTRY.items() if family.reserved == want_reserved)
+    return sorted(name for name, family in _REGISTRY.items() if family.reserved == want_reserved and not family.ledger_only)
 
 
 def register_family(module: ModuleType, reserved: bool = True) -> str:

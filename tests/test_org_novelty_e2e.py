@@ -21,7 +21,7 @@ from core.loops import LoopBook, world_gain
 from core.outcome import FamilyGain
 from core.settings import NOVELTY_DIALECTS, REWARD_WORLD, load_settings
 from core.vitals import read_state
-from core.world.common import without
+from core.world import dialects
 from core.world.engine import build_spec
 
 WAKES = 200
@@ -37,7 +37,8 @@ def stub_answer(task: dict[str, object]) -> Callable[[object], object]:
     spec = build_spec(definition, int(task["level"]), int(task["seed"]))  # type: ignore[call-overload]
     dialect = task.get("dialect")
     if isinstance(dialect, list):
-        spec = without(spec, frozenset(dialect))  # type: ignore[type-var]
+        spec = dialects.office_spec(definition.name, int(task["level"]), int(task["seed"]), frozenset(dialect),  # type: ignore[call-overload]
+                                    int(task.get("revision") or dialects.P57))  # type: ignore[call-overload]
     elif int(task["level"]) > SKILL and task.get("practice"):  # type: ignore[call-overload]
         return lambda x: None
     return lambda x: definition.reference(spec, x)  # type: ignore[arg-type]
@@ -69,7 +70,7 @@ class NoveltySimulation(unittest.TestCase):
 
     def sit(self, wake: int) -> tuple[FamilyGain, ...]:
         """One exam wake: open, answer with the stub, grade; the gains it pays."""
-        supply = novelty.supply_left(read_state(self.project.paths.state / "world.json"))
+        supply = novelty.supply_left(read_state(self.project.paths.state / "world.json"), admissible=True)
         self.exams.open_exam(wake)
         pending = self.exams.pending()
         assert pending is not None

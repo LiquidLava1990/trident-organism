@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from core.world.common import Variant, drop_variants, steps_of_three, unlocked, without
-from core.world.engine import FamilyDef, GenerationError, JsonValue
+from core.world.engine import DialectHooks, FamilyDef, GenerationError, JsonValue
 
 SCHEDULE = (("base", 1), ("update", 1), ("alias", 3), ("cancel", 5), ("day", 7), ("group", 9), ("swap", 11),
             ("pending", 13))
@@ -277,4 +277,7 @@ FAMILY: FamilyDef[ReadSpec] = FamilyDef(
     hidden_count=hidden_count,
     witnesses=witnesses,
     reserved=True,
+    dialect=DialectHooks(excluded=(  # P-59: no P59 dialects
+        "different signatures give one shared answer on every input that tells them all (rule U keeps 0 "
+        "inputs at levels 3, 9 and 30)")),
 )

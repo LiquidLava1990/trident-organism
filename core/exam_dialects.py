@@ -12,10 +12,11 @@ from core.outcome import NOVELTY_CREDIT, FamilyGain
 from core.world import dialects
 
 
-def dialect_tasks(data: dict[str, object], count: int, rng: random.Random, taken: set[str],
-                  exam: int) -> list[tuple[ExamTask, world.WorldTask]]:
-    """Up to count dialect items for exam (core.novelty.pick), each issued as its task."""
-    return [_issued(item) for item in novelty.pick(data, count, rng, taken, exam)]
+def dialect_tasks(data: dict[str, object], count: int, rng: random.Random, taken: set[str], exam: int, *,
+                  admissible: bool) -> list[tuple[ExamTask, world.WorldTask]]:
+    """Up to count dialect items for exam (core.novelty.pick), each issued as its task: P59 items under
+    world.admissible_dialects, else P57 ones."""
+    return [_issued(item) for item in novelty.pick(data, count, rng, taken, exam, admissible=admissible)]
 
 
 def record_dialect(data: dict[str, object], exam: int, task: ExamTask, runs: list[Graded]) -> tuple[str, FamilyGain]:
@@ -30,6 +31,10 @@ def record_dialect(data: dict[str, object], exam: int, task: ExamTask, runs: lis
 
 
 def _issued(item: novelty.Item) -> tuple[ExamTask, world.WorldTask]:
-    generated = dialects.issue(item.family, item.level, item.dropped, item.seed, item.k)
-    return (ExamTask(item.family, item.level, item.seed, generated.task_id, tuple(sorted(item.dropped)), item.k, item.nonces),
-            generated)
+    """The item's task for state and its statement; a P59 item keeps its worked examples (admission just computed
+    them), so grading in a later process never recomputes them."""
+    generated = dialects.issue(item.family, item.level, item.dropped, item.seed, item.k, revision=item.revision)
+    examples = () if item.revision == dialects.P57 else tuple(
+        dialects.worked_examples(item.family, item.level, item.dropped, item.seed, item.k, revision=item.revision))
+    return (ExamTask(item.family, item.level, item.seed, generated.task_id, tuple(sorted(item.dropped)), item.k, item.nonces,
+                     item.revision, examples), generated)

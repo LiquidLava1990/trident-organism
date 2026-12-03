@@ -442,6 +442,15 @@ class PageDesignTests(unittest.TestCase):
             self.assertNotIn(dash, page)
 
 
+class LiveUseTests(unittest.TestCase):
+    def test_live_use_shows_loose_files_beside_tidy_at(self) -> None:
+        """P-58 B4: the tidy point on the Settings page shows how many loose files the last vitals counted."""
+        org = make_runner(self, ScriptedClient()).org
+        org.vitals_log.append({"loose_files": 75})
+        self.assertEqual(dashboard.live_use(org)["tidy_at"], "75 loose files now")
+        self.assertIn("in use: 75 loose files now", render_settings(org))
+
+
 class BoundedStatusTests(unittest.TestCase):
     def fill(self, org: object, count: int) -> None:
         record = {"wake": 0, "urge": "IMPROVE", "verdict": "KEPT", "label": "NEUTRAL", "reason": "r" * 200,

@@ -82,10 +82,23 @@ class MembranePort(SandboxPort, Protocol):
     def body_epoch(self) -> int | None: ...
 
 
+class IsolatedRunner(Protocol):
+    """The exam container (core.sandbox.Sandbox.run_exam): long_memory solutions run there alone (P-58)."""
+
+    def exam_ready(self) -> bool: ...
+
+    def run_exam(self, files: Mapping[str, bytes], script: str, stdin_text: str, timeout_s: float, *,
+                 beat: Callable[[], None] | None = None) -> RunOutcome: ...
+
+
+class ExamMembranePort(MembranePort, IsolatedRunner, Protocol):
+    """The sandbox as ExamBook grades with it: the body's runs and the exam container."""
+
+
 class MeteredSandbox:
     """Passes calls to the sandbox and keeps the peak job memory seen since the last reset."""
 
-    def __init__(self, inner: MembranePort) -> None:
+    def __init__(self, inner: ExamMembranePort) -> None:
         self._inner = inner
         self._lock = threading.Lock()
         self._peak_mb = 0.0
@@ -105,6 +118,14 @@ class MeteredSandbox:
 
     def body_epoch(self) -> int | None:
         return self._inner.body_epoch()
+
+    def exam_ready(self) -> bool:
+        return self._inner.exam_ready()
+
+    def run_exam(self, files: Mapping[str, bytes], script: str, stdin_text: str, timeout_s: float, *,
+                 beat: Callable[[], None] | None = None) -> RunOutcome:
+        """Run an exam solution alone in the exam container (core.sandbox.Sandbox.run_exam)."""
+        return self._inner.run_exam(files, script, stdin_text, timeout_s, beat=beat)
 
     def take_peak(self) -> float:
         """The peak since the last call, then reset to zero."""

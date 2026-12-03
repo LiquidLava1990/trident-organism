@@ -304,6 +304,7 @@ def compute_vitals(org: Organism, health: HealthResult, healed: bool) -> Vitals:
         history=summarize_history(records, org.settings.urges.pain_window, org.settings.steer.reward),
         ram=Ram(core_working_set_mb(), peak, ram.core_limit_mb, ram.job_limit_mb),
         world_level=org.exams().level_total(), world_pass_rate=org.exams().pass_rate(), size_walk_cut=org.sizes.walk_cut(),
+        loose_files=org.sizes.loose_files(), exam_pending=org.exams().pending() is not None,
     )
 
 
@@ -1384,6 +1385,7 @@ def _begin(org: Organism, number: int, host: PolicyHost) -> tuple[WakeStart, str
     org.sandbox.take_peak()
     org.pool.take_peak()
     prepared = _prepare_counted(org, number)
+    org.exams().sweep_memos()  # before the mind starts: a rescue or unpark may have brought old memos back (P-58)
     org.flight.begin_wake(number)
     org.trajectories().begin_wake(number)
     left_open = _grade_left_open(org)
@@ -1397,7 +1399,18 @@ def _begin(org: Organism, number: int, host: PolicyHost) -> tuple[WakeStart, str
     inbox = unread_inbox(org.paths.body, org.paths.inbox_seen)
     start = WakeStart(number, plan, org.referee.stored_score() or Score(), EnergyMeter(), started, vitals,
                       WakeMind(org.dynamics(), number), _intake_marks(org), _open_exam(org, plan, number), left_open, org.pores(), host)
+    _count_exam_calls(org, start)
     return start, _note(org, prepared, vitals, host), inbox
+
+
+def _count_exam_calls(org: Organism, start: WakeStart) -> None:
+    """Every model call of a wake that opened or reopened an exam, main and lanes at any depth, counts toward that
+    exam's long_memory call budget (ExamBook.note_call, P-58)."""
+    pending = org.exams().pending()
+    if not start.exam or pending is None:
+        return
+    exam = int(pending["exam"])  # type: ignore[call-overload]
+    start.energy.observe(lambda: org.exams().note_call(exam))
 
 
 def wake_once(org: Organism, number: int) -> WakeRecord:

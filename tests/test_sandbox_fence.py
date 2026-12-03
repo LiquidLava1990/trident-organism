@@ -9,10 +9,11 @@ import shutil
 import unittest
 from pathlib import Path
 
+from org_test_root import TEST_ROOT
+
 from core import fence
 
-PROJECT = Path(__file__).resolve().parent.parent
-TEST_TMP = PROJECT / ".testtmp"
+TEST_TMP = TEST_ROOT  # the AI Test Temporary folder (org_test_root, owner rule R47)
 
 
 NAMES = {"example.com": ["93.184.215.14"], "inner.example": ["10.1.2.3"], "loop.example": ["127.0.0.2"],

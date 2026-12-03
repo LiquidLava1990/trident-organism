@@ -14,8 +14,9 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from org_test_root import TEST_ROOT, ensure_test_root
+
 PROJECT = Path(__file__).resolve().parent.parent
-TEST_ROOT = PROJECT / ".testtmp"
 
 
 def _writable_retry(function: Callable[[str], object], target: str, _error: BaseException) -> None:
@@ -33,8 +34,8 @@ def remove_tree(path: Path) -> None:
 
 
 def clean_temp_dir(test: object, prefix: str = "integrity_") -> Path:
-    """A fresh folder under .testtmp that the test case deletes in its cleanup."""
-    TEST_ROOT.mkdir(exist_ok=True)
+    """A fresh folder under the test temp root (org_test_root) that the test case deletes in its cleanup."""
+    ensure_test_root()
     path = Path(tempfile.mkdtemp(prefix=prefix, dir=TEST_ROOT))
     test.addCleanup(remove_tree, path)  # type: ignore[attr-defined]
     return path

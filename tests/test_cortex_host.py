@@ -15,6 +15,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 
+from org_test_root import TEST_ROOT, ensure_test_root
 from test_sandbox import _Fixture
 
 from core.cortex_contract import HOOKS, load_fixtures
@@ -27,7 +28,7 @@ from core.sandbox import MAX_LINE_BYTES, CortexWorkerError
 
 PROJECT = Path(__file__).resolve().parent.parent
 HARNESS = PROJECT / "core" / "cortex_harness.py"
-LOCAL_TMP = PROJECT / ".testtmp"
+LOCAL_TMP = TEST_ROOT  # the AI Test Temporary folder (org_test_root, owner rule R47)
 FIXTURE = _Fixture()
 BUDGET_INPUT = next(fixture.input for fixture in load_fixtures("call_budget") if fixture.input["slow_rate"] is not None)
 Behaviour = Callable[[dict[str, object]], str]
@@ -83,7 +84,7 @@ class FakeStarter:
 
 class _HostCase(unittest.TestCase):
     def slot(self) -> Path:
-        LOCAL_TMP.mkdir(exist_ok=True)
+        ensure_test_root()
         slot = LOCAL_TMP / f"slot_{secrets.token_hex(4)}"
         slot.mkdir()
         (slot / "_harness.py").write_text("", encoding="utf-8")

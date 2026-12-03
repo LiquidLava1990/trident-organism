@@ -36,7 +36,7 @@ from core.tools import CHAT_TOOLS, MAIN_TOOLS
 from core.wake import ChatThread
 
 LOG = "organism.creature"
-REFLEX_URGES = ("BIRTH", "HEAL-REPAIR", "OWNER", "PRUNE")  # core.vitals.select_reflex
+REFLEX_URGES = ("BIRTH", "HEAL-REPAIR", "OWNER", "PRUNE", "TIDY")  # core.vitals.select_reflex
 LENT_BY_PERMISSION = ("browser", "rea")  # core.pores offers these two when the owner allows them
 DAMAGED_FILES = (
     b"", b"{not json", b"[]", b"null", b'"blob"',
@@ -180,6 +180,11 @@ class LineageRuleTests(unittest.TestCase):
         }
         for lineage, rows in cases.items():
             self.assertEqual(decide_lineage(rows), lineage, lineage)
+
+    def test_a_tidy_wake_counts_as_guardian(self) -> None:
+        """P-58 B4: sorting its own clutter is a Guardian's work, like PRUNE."""
+        self.assertEqual(decide_lineage(wakes({"TIDY": 50, "IMPROVE": 30})), "guardian")
+        self.assertEqual(DOING["TIDY"], DOING["PRUNE"])
 
     def test_a_balanced_mix_is_a_weaver_and_the_names_are_seven(self) -> None:
         self.assertEqual(decide_lineage(wakes({"EXAM": 20, "EXPLORE": 20, "PLAY": 20, "PRUNE": 20, "IMPROVE": 20})), "weaver")

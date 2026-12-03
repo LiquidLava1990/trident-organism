@@ -17,7 +17,7 @@ place at that read; a lineage this version does not know is logged and decided a
 /api/status carries the lineage, None before it is decided.
 
 The rule, simple on purpose: a run of SENTINEL_RUN kept wakes in a row with no revert or failure makes a Sentinel.
-Otherwise each wake counts for the families it shows (its urge: EXAM or STUDY Scholar, EXPLORE Wanderer, PRUNE or
+Otherwise each wake counts for the families it shows (its urge: EXAM or STUDY Scholar, EXPLORE Wanderer, PRUNE, TIDY or
 HEAL-REPAIR Guardian, PLAY Trickster; two or more lanes Weaver; a change under self/ Alchemist) and the family with the
 most wakes wins when it holds more than a third of them (ties go to the one named first in LINEAGES). Without such a
 lead, the mix is balanced and the creature is a Weaver.
@@ -52,8 +52,8 @@ ENDINGS = (
 MAX_NAME_CHARS = 32
 
 SENTINEL_RUN = 40  # kept wakes in a row, half the wakes it takes to reach the adult phase
-URGE_FAMILIES = {"EXAM": "scholar", "STUDY": "scholar", "EXPLORE": "wanderer", "PRUNE": "guardian", "HEAL-REPAIR": "guardian",
-                 "PLAY": "trickster"}
+URGE_FAMILIES = {"EXAM": "scholar", "STUDY": "scholar", "EXPLORE": "wanderer", "PRUNE": "guardian", "TIDY": "guardian",
+                 "HEAL-REPAIR": "guardian", "PLAY": "trickster"}
 WEAVER_LANES = 2  # a wake with this many lanes or more counts for the Weaver
 HISTORY_PAGE_ROWS = 500  # rows a page while the whole history is read for the lineage
 ALCHEMY_PREFIX = "self/"  # a wake whose change kinds reach under self/ changed its own workings

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from org_cortex_helpers import seed_cortex, seed_host
+from org_test_root import TEST_ROOT, ensure_test_root
 
 from core.cortex_host import PolicyHost, open_policy_host
 from core.driver import Books, DriverAnswer, read_answer
@@ -28,14 +29,13 @@ from core.snapshot import BodyRepo
 
 DRIVER_MARK = "YOU ARE THE DRIVER"
 PROJECT = Path(__file__).resolve().parent.parent
-TEST_ROOT = PROJECT / ".testtmp"
 CORE_FILES = ("config.json", "genome.md", "templates/OBJECTIVE.md")
 logging.getLogger("organism").setLevel(logging.CRITICAL)
 
 
 def project(test: object) -> Paths:
-    """A project copy under .testtmp/ with the fixed core files the Driver reads, removed after the test."""
-    TEST_ROOT.mkdir(exist_ok=True)
+    """A project copy under the test temp root (org_test_root) with the fixed core files the Driver reads, removed after the test."""
+    ensure_test_root()
     root = Path(tempfile.mkdtemp(prefix="drv", dir=TEST_ROOT))
     test.addCleanup(shutil.rmtree, root, True)  # type: ignore[attr-defined]
     for name in CORE_FILES:

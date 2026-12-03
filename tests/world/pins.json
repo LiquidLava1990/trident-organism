@@ -1,0 +1,41 @@
+{
+ "p57": {
+  "data_analysis": "['by_city'] 6549b71d0545d378faa1df549f381cabf8c8b4381f32ac7c72140a37fb0cd151",
+  "estimation_and_units": "['imperial'] 2519500e2c01a1eb43b6866b7cde681827e814cf8c6de3b457eb381fb2410b20",
+  "logic_grid": "['at'] c7aac3b712f71d7205e04c723f4262cb23ef06541a943f547d76d0bcd9fc7b98",
+  "operate_program": "['branch'] 194d83d369a6a23f7b8028744b40151a256454c3b822a86aab3ac2eea5c45c66",
+  "probability": "['bonus'] 7746da4ebdc6152402a5da26d151787777d403766996e1e84ac84cadbbc17d47",
+  "word_maths": "['rate'] e9cc70b956667eb3272261dc6a8bf8898eb849b349361bda7cd957aa1a9b313f"
+ },
+ "p57_refusals": {
+  "constrained_writing:banned@3": "no hidden input tells ignoring banned from the manual (nonce 0)",
+  "negotiation_and_allocation:cap@3": "no hidden input tells ignoring cap from the manual (nonce 0)"
+ },
+ "practice": {
+  "codec": "d1eb8433a8bf635f243743a4ee76dd2e14d2915381d6992f8aac8e87ef837276",
+  "constrained_writing": "3edcfedf9510573c50505d19bcb10a9e62cb74ed3464047c647683fa0ef116b6",
+  "data_analysis": "e7883b23e2060420d933a229863ed15c281ff5ec9565d550f86f86fa6fae0142",
+  "diagnosis": "d998bd57d44b750a15656f573f3e159cb20d9c8a50817eb0a248729ae50a2d99",
+  "estimation_and_units": "3c417363e9ca40d6ded9ddbf5d90f062a0241bff81f64725d6f8ffe4f871c71f",
+  "graph_search": "492bae7eecc38d0490ea5709dc7961b1c0bea1ea10f8c1913b22294294b1373e",
+  "logic_grid": "a65dfcf14aa6476097691a63c3ab24ba8f50c099283eee029c3b4bc20af3dfd9",
+  "long_reading": "576f62b2439573ed573cffdc9332b63003899a93019a266cfa02c73c59853aa1",
+  "long_spec": "2bbc5ae2a59a010a25c8a3f811ee8b31cf0eca0219fd90c32f300c41eb34ea7e",
+  "negotiation_and_allocation": "1beb043e8c20cddf856f1b0ce069acce872b5593e38d9fd01583019ae41b0299",
+  "operate_program": "a5b706fe75f5a26f15be612e34965360cbc88a0a7cc26834270ff1249b10ff07",
+  "planning": "25d6e550a3383b50513f159747ec21cc078d453071375e33527b0ae5ff6d9515",
+  "probability": "8a92a5f2aef0889465454dcb8cadadaebdf8c415d1029192d0152bcfaf6d48a3",
+  "program_repair": "fbeb2ba6112fa6ae983e763fcb82e3eeb930090e6f5c25a26425eb145de053d2",
+  "record_parsing": "b53b526217b2635d0f98535fcb287465781fb3de253d8be1a6e681d6c37568f5",
+  "rule_induction": "361433fb5ef320db203e39898bf9f13fcf011da2c694284380d9f7788bffb12a",
+  "scheduling": "9ccb7156bde763824d0f1e36020fbadf7dec4dd4c7671294a6b5388fa0e464e4",
+  "spec_from_examples_and_text": "c44a726ea2b79d30acea1690bf8e6b5ac8e1600c092993d13f2473dde6709a45",
+  "stack_lang": "e7d00e3bf68d63385b96e9c51bb9e700d1932307a4cf19cac1ee46ff09858c76",
+  "staged_build": "ee648e8060da7fd68b3f8e9af4fbc1f3e11fea644820ca8d51a3a8cf8d48d241",
+  "state_machine": "c515f45f3ceaba5f28e9202e9cd0d1f33a0c82867cd35a513d3f0c3e41a5330c",
+  "step_simulation": "905c7b236bef1a989a6ef2946cf1b9ae3c21d1fa47aa79758496e04114592bb8",
+  "table_queries": "573aecdb361e7eb35594f795184eee35cab90c2f2d63f0836fa3f0eb6df80177",
+  "text_transforms": "af71242b0fd7664844b17691e0b72880ccdc10f38ec809bc608352471c35eb7c",
+  "word_maths": "63ddd3de5a7f1069e9f9c8009bd18e72b87ac0c9a543541b8b8ea50fe0146529"
+ }
+}

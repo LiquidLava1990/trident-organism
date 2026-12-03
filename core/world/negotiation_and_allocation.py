@@ -22,7 +22,9 @@ from functools import lru_cache
 from itertools import combinations
 
 from core.world.common import Variant, drop_variants, steps_of_three, unlocked, without
-from core.world.engine import INVALID, WRONG_ANSWER, WRONG_TYPE, FamilyDef, GenerationError, JsonValue, canonical
+from core.world.engine import (
+    INVALID, WRONG_ANSWER, WRONG_TYPE, DialectHooks, FamilyDef, GenerationError, JsonValue, canonical,
+)
 
 SCHEDULE = (("base", 1), ("cap", 1), ("floor", 3), ("apart", 5), ("envy", 7), ("budget", 9), ("bonus", 11),
             ("endowment", 13))
@@ -435,4 +437,7 @@ FAMILY: FamilyDef[AllocSpec] = FamilyDef(
     hidden_count=hidden_count,
     witnesses=witnesses,
     reserved=True,
+    dialect=DialectHooks(excluded=(  # P-59: no P59 dialects
+        "the bound in x is solved by the manual, so ignored rules only relax; solved by the office, x would "
+        "name the dialect")),
 )

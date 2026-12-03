@@ -51,7 +51,7 @@ def specification(statement: str) -> str:
 
 class Registry(unittest.TestCase):
     def test_twenty_five_families_twelve_new_reserved_practice_unchanged(self) -> None:
-        self.assertEqual(len(world.families(kind="all")), 25)
+        self.assertEqual(len(world.families(kind="all")), 26, "25 stated from a seed, plus long_memory (P-58, ledger only)")
         self.assertEqual(set(world.families(kind="practice")), OLD_PRACTICE)
         self.assertEqual(set(world.families(kind="reserved")), OLD_RESERVED | set(BREADTH))
         for name in BREADTH:

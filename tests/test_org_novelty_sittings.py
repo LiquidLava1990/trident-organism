@@ -23,10 +23,9 @@ PROJECT = Path(__file__).resolve().parent.parent
 DIALECT_SOLVER = """import sys
 sys.path.insert(0, {root!r})
 from core import world
-from core.world.common import without
-from core.world.engine import build_spec
+from core.world import dialects
 _DEFINITION = world.family_def({family!r})
-_SPEC = without(build_spec(_DEFINITION, {level}, {seed}), frozenset({dropped!r}))
+_SPEC = dialects.office_spec({family!r}, {level}, {seed}, frozenset({dropped!r}), {revision})
 
 
 def solve(x):
@@ -59,7 +58,7 @@ class NoveltyCase(ExamBookCase):
             if task.get("dialect"):
                 folder = self.paths.body / str(pending["folder"]) / str(task["task_id"])
                 source = DIALECT_SOLVER.format(root=str(PROJECT), family=task["family"], level=task["level"], seed=task["seed"],
-                                               dropped=sorted(task["dialect"]))  # type: ignore[arg-type]
+                                               dropped=sorted(task["dialect"]), revision=task.get("revision", 0))  # type: ignore[arg-type]
                 (folder / "solution.py").write_text(source, encoding="utf-8")
 
 
@@ -85,7 +84,7 @@ class SupplyModeTests(NoveltyCase):
         self.assertEqual(len(dialect), 2, self.tasks())
         self.assertEqual(len({task["family"] for task in dialect}), 2, "one item per family per sitting")
         folder = self.paths.body / str(pending["folder"]) / str(dialect[0]["task_id"])  # type: ignore[index]
-        self.assertIn("This office ignores", (folder / "TASK.md").read_text(encoding="utf-8"))
+        self.assertIn("## This office's dialect", (folder / "TASK.md").read_text(encoding="utf-8"))
         seen = read_state(self.paths.state / WORLD_STATE)["novelty_seen"]
         self.assertEqual(len(seen), 2)  # type: ignore[arg-type]
         self.assertIn(f"{dialect[0]['family']} dialect", text)
@@ -101,7 +100,7 @@ class SupplyModeTests(NoveltyCase):
         self.assertEqual(sorted(gain.novel_share for gain in gains), [1.0, 1.0])
         self.assertTrue(all(gain.share_change == 0.0 and gain.levels_risen == 0 for gain in gains))
         self.assertEqual(self.book.levels(), levels, "a dialect moves no practice level")
-        status = world_status(self.paths)
+        status = world_status(self.paths, admissible=True)
         self.assertEqual(status["dialects"]["meetings"], 2)  # type: ignore[index]
         self.assertEqual(status["dialects"]["first_meeting_pass_rate"], 1.0)  # type: ignore[index]
         for wake in (3, 4):
@@ -122,24 +121,39 @@ class SupplyModeTests(NoveltyCase):
         self.book.open_exam(17)
         self.book.grade_pending()
         self.assertEqual(len(read_state(self.paths.state / WORLD_STATE)["novelty_seen"]), 2)  # type: ignore[arg-type]
-        self.assertEqual(world_status(self.paths)["dialects"]["meetings"], 2)  # type: ignore[index]
+        self.assertEqual(world_status(self.paths, admissible=True)["dialects"]["meetings"], 2)  # type: ignore[index]
         history = [{"wake": 16, "end_reason": "finish", "steps": 40, "tokens_out": 900, "did": "x"}, dict(LIVE_WAKE_17)]
         self.assertEqual(len(self.book.void_unanswered(history)), 1)
         self.assertEqual(read_state(self.paths.state / WORLD_STATE)["novelty_seen"], {}, "the voided sitting's items wait again")
-        self.assertEqual(world_status(self.paths)["dialects"]["meetings"], 0)  # type: ignore[index]
+        self.assertEqual(world_status(self.paths, admissible=True)["dialects"]["meetings"], 0)  # type: ignore[index]
+
+
+class AdmissibleFlagTests(NoveltyCase):
+    def test_world_admissible_dialects_sets_p59_items_and_off_sets_p57_ones(self) -> None:
+        """P-59: the owner flag reaches the sitting; on (the default) every dialect item set carries revision 1."""
+        self.assertTrue(self.settings.world.admissible_dialects)
+        for wake, flag, revision in ((2, True, 1), (4, False, None)):
+            world_options = dataclasses.replace(self.settings.world, admissible_dialects=flag)
+            self.settings = dataclasses.replace(self.settings, world=world_options)
+            self.all_met()  # a fresh record each time: its next exam is a novelty sitting
+            self.book.open_exam(wake)
+            dialect = [task for task in self.tasks() if task.get("dialect")]
+            self.assertTrue(dialect, self.tasks())
+            self.assertEqual({task.get("revision") for task in dialect}, {revision})
+            self.book.grade_pending()
 
 
 class SupplyTests(NoveltyCase):
     def test_supply_left_falls_by_one_per_item_set_or_refused(self) -> None:
         self.all_met()
         data = self.book_state()
-        left = novelty.supply_left(data)
+        left = novelty.supply_left(data, admissible=True)
         self.assertGreater(left, 20)
         self.book.open_exam(2)
         after = self.book_state()
-        gone = 2 + len(after.get(novelty.NOVELTY_UNUSABLE, []))  # type: ignore[arg-type]
-        self.assertEqual(novelty.supply_left(after), left - gone)
-        self.assertEqual(world_status(self.paths)["dialects"]["supply_left"], left - gone)  # type: ignore[index]
+        gone = len(after[novelty.NOVELTY_SEEN]) + len(after.get(novelty.NOVELTY_UNUSABLE, []))  # type: ignore[arg-type]
+        self.assertEqual(novelty.supply_left(after, admissible=True), left - gone)
+        self.assertEqual(world_status(self.paths, admissible=True)["dialects"]["supply_left"], left - gone)  # type: ignore[index]
 
     def book_state(self) -> dict[str, object]:
         self.book.levels()  # the load releases met families and writes it

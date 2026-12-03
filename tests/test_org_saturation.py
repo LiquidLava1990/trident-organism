@@ -34,7 +34,8 @@ def saturated_world() -> dict[str, object]:
     met = {name: {"met_exam": 5, "first_passed": False} for name in world.families("reserved")}
     data = {"exams": 60, "families": families, "reserved": met, "released": released,
             "staged": {"level": top(STAGED), "chain": None, "best_wakes": 4}}
-    return data | {"novelty_seen": {signature_key(family, dropped): 60 for family, _, dropped in every_signature(data)}}
+    return data | {"novelty_seen": {signature_key(family, dropped): 60 for admissible in (False, True)
+                                   for family, _, dropped in every_signature(data, admissible=admissible)}}
 
 
 def first_practice_row(data: dict[str, object]) -> dict[str, object]:

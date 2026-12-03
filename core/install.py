@@ -273,6 +273,8 @@ def user_data_warnings(project_root: Path) -> list[str]:
 
 
 NOT_CHECKED = "not checked: the membrane offers no way to start an arbitrary executable in the container"
+EXAM_NOTE = ("the exam container runs long_memory solutions alone; not isolated pauses only long_memory. Fix: run setup again "
+             "(deploy_remote.sh setup) so the exam container exists, then check the selftest")
 
 
 def _recorded_selftest(paths: Paths) -> dict[str, object]:
@@ -290,6 +292,7 @@ def sandbox_findings(paths: Paths, settings: Settings) -> dict[str, object]:
         "selftest_recorded_at_setup": selftest,
         "starts_in_sandbox": {"python": selftest.get("inside_write_ok"), "git": NOT_CHECKED, "node": NOT_CHECKED},
         "cortex": {"isolated_at_setup": selftest.get("cortex_isolated"), "containers": cortex_identities(make_sandbox(paths, settings))},
+        "exam": {"isolated_at_setup": selftest.get("exam_isolated"), "note": EXAM_NOTE},
     }
     if selftest.get("local_network_blocked") is False:
         command = getattr(make_sandbox(paths, settings), "lan_block_command", None)
@@ -345,7 +348,7 @@ def _state_report(paths: Paths, settings: Settings, sandbox: object) -> dict[str
     return {
         "judge": judge_identity(sandbox), "autostart": autostart_state(),
         "quarantine": quarantine_report(body_repo(paths, settings)),
-        "world": {"enabled": settings.world.enabled} | world_status(paths),
+        "world": {"enabled": settings.world.enabled} | world_status(paths, admissible=settings.world.admissible_dialects),
     }
 
 

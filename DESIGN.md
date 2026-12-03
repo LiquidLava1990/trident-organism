@@ -199,6 +199,21 @@ is ended on timeout (a job object; only what this call launched). The runner
 refuses to run model-written code, health checks or MEASURE unless
 `selftest().ok`.
 
+The exam container (P-58). A long_memory question's solution runs only through
+`run_exam(files, script, stdin_text, timeout_s, *, beat=None)`, in its own
+AppContainer `OrganismMembrane.<digest>.exam`: no capabilities (no internet,
+LAN or loopback), read-execute on the runtime and on `sandbox/exam_run/` only,
+modify on `sandbox/exam_run/tmp/` only, nothing on body/, state/, core/ or the
+cortex folders, its profile storage locked like the cortex containers. One run
+at a time: the folder is emptied through raw handles before and after every
+run and holds the harness and solution.py alone, so the answers must be inside
+solution.py. Runs join the cortex group (never quiesced; they cannot change the
+body). Setup records it under its own marker key `exam_container`, so a project
+set up before it existed keeps every other container and only reports the exam
+container not ready (`exam_ready()` False), which pauses long_memory alone. The
+selftest proves it as `exam_isolated`, which is reported by setup and doctor and
+is not part of `ok`.
+
 ## 4. The wake
 
 The model is stateless. Each wake the core:
@@ -429,6 +444,8 @@ dashboard, appended to `state/vitals.jsonl`:
 | size | bytes in body, self, memory, downloads, as a percent of each budget |
 | ram | working set of the core and peak of the job object, as a percent of each limit |
 | unread_seeds | seed files never opened by read_file |
+| loose_files | files at the body root outside its layout (or one level inside a root folder outside it), and tmp_* files outside tmp/; counted in the one size walk (P-58) |
+| exam_pending | whether an exam is open, held or due (TIDY yields to it) |
 
 Urge selection is one pure function of vitals, first match wins:
 
@@ -437,6 +454,12 @@ Urge selection is one pure function of vitals, first match wins:
    (after 3 REVERTED in a row: PRUNE instead, a small safe wake)
 3. unread owner messages: OWNER
 4. any size vital at or above `prune_at_percent` (50): PRUNE
+4b. TIDY (P-58), when the owner option `tidy_reflex` is on, loose_files is at or
+   above `tidy_at` (60), `tidy_gap` (10) counted wakes passed since the last
+   TIDY and no exam is open, held or due. Its why-text asks the organism to sort
+   what it keeps into named tools, delete the rest and set itself a way to stay
+   tidy (tmp/ for throwaway scripts, or a janitor loop). The three options are
+   owner-only, never self-tuned. TIDY wakes count as Guardian and show as pruning.
 5. `exam_every` kept wakes since the last exam (default 5): EXAM
 6. stagnation at or above `explore_after` (default 6): EXPLORE. The context
    lists the kinds of change tried recently and says to try a different kind
@@ -1069,6 +1092,29 @@ def verify(task: WorldTask, run_cases: RunCases, nonce: int) -> WorldVerdict: ..
   again, and the journal gets one core line.
 - A pinned exam folder pruned past the cap of 10 is named in the next
   wake's note, once (P-57 N4).
+- long_memory (P-58, owner option `world.long_memory`, on by default) is the
+  one ledger_only family: it is never set in practice and never through
+  `generate` alone. Every exam issues one sealed dossier (a random file
+  under `body/world/exam_<n>/`, `DOSSIER.md` with a memo line) recorded in
+  the ledger state/long_memory.json, which the organism cannot read. A
+  question set later asks values from dossiers issued earlier, named by
+  their labels only; dossier memos left in exam folders are swept at wake
+  start, so the answers must live in what the organism keeps. A question
+  is graded only in the exam container (section 3): solution.py alone,
+  over its task's byte cap graded as no solution, and a machine without
+  the container pauses long_memory alone (a note says how to fix it).
+- The call budget: every model call of the exam's wake, lanes included, is
+  counted in the side file state/exam_calls.json
+  (`{"exam": n, "calls": k, "taken": bool}`, written atomically under the
+  ExamBook lock, reset when a new exam opens, kept across held and voided
+  wakes; a model call never rewrites state/world.json). At the start of
+  call S+1 the core takes solution.py as it stands into
+  state/exam_copies/exam_<n>/ (or records it absent), and that record is
+  what is graded.
+- Readers: world_status and world_text show a "long_memory" block by counts
+  only (level, issued, asked, passed, paused and why, exam_container); the
+  Driver withholds any flight line that quotes a dossier name or label,
+  and every line when the ledger cannot be read.
 
 ## 9b. What AGI, RSI and ASI mean here, and how the core measures them
 

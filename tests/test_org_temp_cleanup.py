@@ -1,4 +1,4 @@
-"""The test helpers leave nothing behind in .testtmp, read-only files (git objects) included."""
+"""The test helpers leave nothing behind in the test temp root, read-only files (git objects) included."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ class TempDirCleanupTests(unittest.TestCase):
         locked.write_bytes(b"git object")
         os.chmod(locked, stat.S_IREAD)
         holder.doCleanups()
-        self.assertFalse(path.exists(), "temp_dir left a folder holding a read-only file in .testtmp")
+        self.assertFalse(path.exists(), "temp_dir left a folder holding a read-only file in the test temp root")
 
 
 if __name__ == "__main__":

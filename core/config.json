@@ -58,12 +58,17 @@
     "explore_after": 6,
     "reverts_before_prune": 3,
     "pain_window": 10,
-    "prune_at_percent": 50
+    "prune_at_percent": 50,
+    "tidy_reflex": true,
+    "tidy_at": 60,
+    "tidy_gap": 10
   },
   "world": {
     "enabled": true,
     "reserved_every": 4,
-    "novelty_supply": "dialects"
+    "novelty_supply": "dialects",
+    "long_memory": true,
+    "admissible_dialects": true
   },
   "tools": {
     "write_cap_bytes": 204800,

@@ -185,7 +185,8 @@ def build_status(org: Organism, thread: ChatThread) -> dict[str, object]:
         "chat": thread.recent(org.settings.chat.thread_entries),
         "permissions": read_permissions(org.paths.permissions),
         "quarantine": _guarded_panel(lambda: quarantine_report(org.repo)),
-        "world": _guarded_panel(lambda: {"enabled": org.settings.world.enabled} | world_status(org.paths)),
+        "world": _guarded_panel(lambda: {"enabled": org.settings.world.enabled}
+                                     | world_status(org.paths, admissible=org.settings.world.admissible_dialects)),
         "ratings": current_ratings(org.paths),
         "selfapply": _guarded_panel(lambda: selfapply_status(org.paths, org.settings.storage.jsonl_max_bytes)),
         "rsi": _guarded_panel(lambda: measure(org.paths, org.settings).as_dict()),
@@ -245,6 +246,7 @@ def live_use(org: Organism) -> dict[str, str]:
         "memory_gb": f"{_number(sizes.get('memory')) / GB:.1f} GB", "downloads_gb": f"{_number(sizes.get('downloads')) / GB:.1f} GB",  # type: ignore[union-attr]
         "self_mb": f"{_number(sizes.get('self')) / MB:.1f} MB", "body_gb": f"{_number(sizes.get('body')) / GB:.1f} GB",  # type: ignore[union-attr]
         "prune_at_percent": f"fullest budget {fullest:g}%",
+        "tidy_at": f"{_number(vitals.get('loose_files')):g} loose files now",
     }
 
 

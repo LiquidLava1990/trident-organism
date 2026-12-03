@@ -17,7 +17,7 @@ import random
 from dataclasses import dataclass, replace
 
 from core.world.common import Variant, drop_variants, rule_witnesses, steps_of_three, unlocked, without
-from core.world.engine import FamilyDef, GenerationError, JsonValue
+from core.world.engine import DialectHooks, FamilyDef, GenerationError, JsonValue
 
 SCHEDULE = (("base", 1), ("loop", 3), ("branch", 5), ("mod", 7), ("mul", 9), ("stack", 11), ("call", 13),
             ("out", 15))
@@ -225,6 +225,28 @@ def make_input(spec: ProgSpec, rng: random.Random) -> JsonValue:
     return {name: rng.choice((0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)) for name in spec.registers[:INPUTS]}
 
 
+BRANCH_ZERO_SHARE = 0.5  # how often a dialect draw zeroes the first input; make_input does so 2 times in 11
+# The highest level P59 dialects are proven fair at (P-59 coverage test). Measured at L15, seeds 1 to 3: rule pairs
+# cancel on every input (branch with call) or bind on disjoint inputs (branch against stack, mod, call), so rule U keeps
+# 0 of 300 draws; every change level from 7 to 13 admits.
+DIALECT_TOP = 13
+
+
+def _branch_binds(spec: ProgSpec, x: dict[str, int], rng: random.Random) -> None:
+    """Conditional skips test the first input, which is never written: at 0 every `jz` skips, so the rule binds. Half
+    the draws only, as an always-zero first input leaves the other rules' code unrun on some programs."""
+    if "branch" in spec.mechanisms and rng.random() < BRANCH_ZERO_SHARE:
+        x[spec.registers[0]] = 0
+
+
+def dialect_input(spec: ProgSpec, rng: random.Random) -> JsonValue:
+    """A P59 dialect draw (P-59): make_input, then the branch rule's binder, the one rule that binds on few draws
+    (measured: 2 in 11; every other rule binds on most). It never sees which rules an office ignores."""
+    x: dict[str, int] = make_input(spec, rng)  # type: ignore[assignment]
+    _branch_binds(spec, x, rng)
+    return x
+
+
 # ---------------------------------------------------------------- statement
 
 def _listing(spec: ProgSpec) -> list[str]:
@@ -302,4 +324,5 @@ FAMILY: FamilyDef[ProgSpec] = FamilyDef(
     hidden_count=hidden_count,
     witnesses=witnesses,
     reserved=True,
+    dialect=DialectHooks(dialect_input=dialect_input, top=DIALECT_TOP),
 )

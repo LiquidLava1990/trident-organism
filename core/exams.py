@@ -38,9 +38,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from core import exam_pins, exam_release, exam_staged, novelty, winproc, world
+from core import exam_memory, exam_pins, exam_release, exam_staged, novelty, winproc, world
 from core.agi_gauges import agi_gauges
 from core.exam_dialects import dialect_tasks, record_dialect
+from core.exam_memory_desk import MEMO_LINE, MemoryDesk, memory_status
 from core.exam_pins import EXAMS_KEPT, EXAMS_PINNED_MAX, KEEP_FILE
 from core.exam_tasks import (
     PRACTICE, RELIABILITY_RUNS, RESERVED, ExamTask, Graded, Grader, count_reliability, first_share, full_marks, generated, grader,
@@ -53,9 +54,10 @@ from core.settings import NOVELTY_DIALECTS, Paths, Settings
 from core.snapshot import raw_path
 from core.errors import SeedError
 from core.exam_staged import PREVIOUS, STAGED
-from core.tools import QUIESCE_S, MembranePort, body_modified, read_body_bytes, write_inside
+from core.tools import QUIESCE_S, ExamMembranePort, RunOutcome, body_modified, read_body_bytes, write_inside
 from core.vitals import read_state, write_state
 from core.novelty import practice_names
+from core.world import long_memory
 from core.world_saturation import WORLD_STATE
 
 log = logging.getLogger("organism.exams")
@@ -73,6 +75,7 @@ START_FACTOR = 3.0  # the margin is this many times a measured trivial sandboxed
 START_PROBE = "exam_start_probe_"  # the trivial script the start is measured with, in tmp/
 PROBE_TIMEOUT_S = 120.0  # a start probe that takes this long gives the largest margin: START_FACTOR times this
 SOLUTION = "solution.py"
+EXAM_HARNESS = "exam_harness.py"  # the harness's name beside solution.py in the exam container (P-58)
 EXAM_HOLDS_MAX = 3  # wakes in a row an exam stays open because the mind never answered; past that it is graded as it stands
 VOID_HOLDS_MAX = 3  # voided wakes an exam stays open through, counted apart from EXAM_HOLDS_MAX; past that it is graded as it stands
 CLOSED_TEXT = "The exam is now closed: there is no re-grade. Each family comes again in a later exam, at the level it has now."
@@ -123,7 +126,7 @@ main()
 class ExamBook:
     """The curriculum, the open exam and the gauges. Thread-safe: the dashboard and the Driver read while wakes run."""
 
-    def __init__(self, paths: Paths, settings: Callable[[], Settings], sandbox: MembranePort,
+    def __init__(self, paths: Paths, settings: Callable[[], Settings], sandbox: ExamMembranePort,
                  beat: Callable[[], None] = lambda: None, rng: random.Random | None = None) -> None:
         self._paths = paths
         self._settings = settings
@@ -133,6 +136,7 @@ class ExamBook:
         self._lock = threading.RLock()
         self._file = paths.state / WORLD_STATE
         self._margin_s: float | None = None  # the start margin of the sitting being graded; measured on first use
+        self._memory = MemoryDesk(paths, settings, self._graded_exams, lambda: self._sandbox.exam_ready())
 
     # ------------------------------------------------------------ state
 
@@ -148,10 +152,15 @@ class ExamBook:
         exam_staged.state(data)
         if exam_release.release(data):
             write_state(self._file, data)  # the migration is written once, so it is logged once
-        for family in practice_names(data):
+        joined = [long_memory.NAME] if self._settings().world.long_memory else []  # the only creator of its row (P-58)
+        for family in [*practice_names(data), *joined]:
             data["families"].setdefault(family, {"level": 1, "streak": 0, "last_exam": -1, "attempts": 0,  # type: ignore[union-attr]
                                                   "cases_passed": 0, "cases_total": 0})
         return data
+
+    def _graded_exams(self) -> set[int]:
+        """The exams state/world.jsonl holds a graded record of, among the last EXAMS_KEPT."""
+        return {int(entry["exam"]) for entry in _graded(self._world_log().tail(EXAMS_KEPT))}  # type: ignore[call-overload]
 
     def _families(self, data: dict[str, object]) -> dict[str, dict[str, object]]:
         return data["families"]  # type: ignore[return-value]
@@ -200,7 +209,7 @@ class ExamBook:
 
     def status(self) -> dict[str, object]:
         """For the dashboard, the Driver and runner status: per-family levels and rates, and the 9b gauges."""
-        return world_status(self._paths)
+        return world_status(self._paths, admissible=self._settings().world.admissible_dialects)
 
     def closed_work_text(self) -> str:
         """For the wake's note: the late work line (_late_work_text) and the pinned folders the last prune deleted past
@@ -253,11 +262,14 @@ class ExamBook:
             folder = _exam_folder(number)
             for task, stated in tasks:
                 self._write_task(folder, task.task_id, stated.statement)
+            memo = self._memory.issue(number, int(self._families(data).get(long_memory.NAME, {}).get("level", 1)))  # type: ignore[call-overload]
             data["exams"] = number
             data["pending"] = {"exam": number, "kind": kind, "wake": wake, "folder": folder,
-                               "tasks": [task.as_dict() for task, _ in tasks]} | ({"note": note} if note else {})
+                               "tasks": [task.as_dict() for task, _ in tasks]} | ({"note": note} if note else {}) | ({"memo": memo} if memo else {})
             self._begin_part(data, wake, folder, tasks)
             write_state(self._file, data)
+            self._memory.reset_calls(number)
+        self._memory.sweep(number)
         self._prune()
         return _exam_text(data["pending"])  # type: ignore[arg-type]
 
@@ -288,7 +300,8 @@ class ExamBook:
         novel = number % options.reserved_every == 0
         if novel and options.novelty_supply == NOVELTY_DIALECTS:
             tasks = self._tasks(data, RESERVED)
-            tasks += dialect_tasks(data, FAMILIES_PER_EXAM - len(tasks), self._rng, {task.family for task, _ in tasks}, number)
+            tasks += dialect_tasks(data, FAMILIES_PER_EXAM - len(tasks), self._rng, {task.family for task, _ in tasks}, number,
+                                   admissible=options.admissible_dialects)
             if tasks:
                 return RESERVED, tasks, ""
             return PRACTICE, self._tasks(data, PRACTICE), novelty.EMPTY_POOL_TEXT
@@ -303,7 +316,9 @@ class ExamBook:
         first, then least recently met."""
         if kind == PRACTICE:
             rows = self._families(data)
-            names = sorted(rows, key=lambda name: (int(rows[name]["last_exam"]), name))
+            memory = self._memory.drawable()
+            names = sorted((name for name in rows if not world.family_def(name).ledger_only or (name == long_memory.NAME and memory)),
+                           key=lambda name: (int(rows[name]["last_exam"]), name))
         else:
             met: dict[str, dict[str, object]] = data["reserved"]  # type: ignore[assignment]
             names = sorted(exam_release.unreleased(data), key=lambda name: (name in met, int(met.get(name, {}).get("met_exam", 0)), name))  # type: ignore[call-overload]
@@ -327,6 +342,10 @@ class ExamBook:
             generated = world.generate(family, level, seed)
             return ExamTask(family, level, seed, generated.task_id), generated
         level = int(self._families(data)[family]["level"]) if kind == PRACTICE else 1  # type: ignore[call-overload]
+        if world.family_def(family).ledger_only:  # stated through the ledger only, never from a bare seed (P-58)
+            if family != long_memory.NAME:
+                raise SeedError(f"{family} is ledger_only but has no ledger in core.exams; it cannot be set. Leave it out of the draw")
+            return self._memory.question(level, int(data["exams"]) + 1, self._rng.randrange(2 ** 31))  # type: ignore[call-overload]
         generated = world.generate(family, level, self._rng.randrange(2 ** 31))
         return ExamTask(family, level, generated.seed, generated.task_id), generated
 
@@ -356,7 +375,9 @@ class ExamBook:
             write_state(self._file, data)
         closed_at = time.time()
         self._mark_closed(pending)
-        line = f"exam {pending['exam']} ({pending['kind']}): " + "; ".join(text for text, _ in graded) + f". {CLOSED_TEXT}"
+        self._memory.close(int(pending["exam"]), answered)  # type: ignore[call-overload]
+        noted = "".join(f" {note}." for note in self._memory.take_notes())
+        line = f"exam {pending['exam']} ({pending['kind']}): " + "; ".join(text for text, _ in graded) + f".{noted} {CLOSED_TEXT}"
         self._world_log().append({
             "exam": pending["exam"], "kind": pending["kind"], "wake": pending.get("wake"), "holds": pending.get("holds", 0),
             "closed_at": closed_at, "results": [task.as_dict() | {"share": first_share(runs), "runs": [run.__dict__ for run in runs]}
@@ -426,15 +447,26 @@ class ExamBook:
                 f"at most {VOID_HOLDS_MAX} times; after that it is graded as it stands)")
 
     def _reissue(self, pending: dict[str, object]) -> None:
-        """Delete the exam's folder by its pinned raw path and write every TASK.md again from the core's record (the
-        same family, level and seed always give the same task). Only that folder: the rest of world/ stays. Any
-        failure is logged and never raised: the exam stays held and the wake is voided either way."""
+        """Build every TASK.md again from the core's record (the same family, level and seed always give the same task;
+        a long_memory question and the memo through the ledger), and only then delete the exam's folder by its pinned
+        raw path and write them: a statement that cannot be built leaves the folder as it was, never half deleted. Only
+        that folder: the rest of world/ stays. Any failure is logged and never raised: the exam stays held and the wake
+        is voided either way."""
         folder = str(pending["folder"])
         try:
-            tasks = [ExamTask.from_dict(raw) for raw in pending["tasks"]]  # type: ignore[union-attr]
+            statements = [(task.task_id, generated(task, self._memory).statement)
+                          for task in map(ExamTask.from_dict, pending["tasks"])]  # type: ignore[arg-type]
+            memo = self._memory.memo_text(int(pending["exam"])) if pending.get("memo") else ""  # type: ignore[call-overload]
+        except Exception:
+            log.exception("%s could not be set back to how it was issued (a statement could not be built): the folder "
+                          "stays as the voided wake left it. Check state/long_memory.json; the exam stays held", folder)
+            return
+        try:
             _delete_if_there(self._paths.body / folder)
-            for task in tasks:
-                self._write_task(folder, task.task_id, generated(task).statement)
+            for task_id, statement in statements:
+                self._write_task(folder, task_id, statement)
+            if memo:
+                self._write_body(f"{folder}/{exam_memory.MEMO_FILE}", memo)
         except Exception:
             log.exception("%s could not be set back to how it was issued: what the voided wake wrote there may stay. "
                           "Check the folder; the exam stays held either way", folder)
@@ -447,8 +479,10 @@ class ExamBook:
         write_inside(self._paths.body, None, self._paths.body / relative, text.encode("utf-8"), append=False)
 
     def _verify_task(self, pending: dict[str, object], task: ExamTask) -> list[Graded]:
-        runs = RELIABILITY_RUNS if pending["kind"] == RESERVED and task.family != STAGED else 1
         solution = self._paths.body / str(pending["folder"]) / task.task_id / SOLUTION
+        if world.family_def(task.family).ledger_only:  # never in judge mode: its answers are the body's (P-58)
+            return [self._memory.verify(task, int(pending["exam"]), solution, self._run_isolated)]  # type: ignore[call-overload]
+        runs = RELIABILITY_RUNS if pending["kind"] == RESERVED and task.family != STAGED else 1
         stated = generated(task)
         grade = grader(task, stated)
         return [self._verify_once(stated, solution, grade, task.nonce(run)) for run in range(runs)]
@@ -475,9 +509,20 @@ class ExamBook:
             return [{"__error__": "error"} for _ in inputs]
         finally:
             self._sandbox.quiesce(QUIESCE_S)
-        if result.timed_out:
-            return [{"__error__": "timeout"} for _ in inputs]
-        return _parsed(result.stdout, marker, len(inputs))
+        return _answers(result, marker, len(inputs))
+
+    def _run_isolated(self, source: bytes, inputs: list[world.JsonValue], time_limit_s: float) -> list[world.JsonValue]:
+        """solve(x) for every input in the exam container, the solution's bytes alone there with the harness (P-58).
+        Any failure is a clean per-case error."""
+        marker = f"@@exam-{secrets.token_hex(8)}@@"
+        request = json.dumps({"solution": SOLUTION, "inputs": inputs, "marker": marker})
+        files = {EXAM_HARNESS: HARNESS.encode("utf-8"), SOLUTION: source}
+        try:
+            result = self._sandbox.run_exam(files, EXAM_HARNESS, request, time_limit_s + self._start_margin(), beat=self._beat)
+        except (OSError, SeedError) as error:
+            log.warning("the exam container could not run a long_memory solution (%s); it counts as failed", error)
+            return [{"__error__": "error"} for _ in inputs]
+        return _answers(result, marker, len(inputs))  # type: ignore[return-value]
 
     def _start_margin(self) -> float:
         """The time a solution run gets beyond its task's limit: START_FACTOR times a trivial sandboxed run, measured
@@ -570,7 +615,44 @@ class ExamBook:
                 (self._void_reserved if entry.get("kind") == RESERVED else self._void_practice)(data, entry, live)
             if voided:
                 write_state(self._file, data)
+            pending = data["pending"]
+        open_exam = int(pending["exam"]) if isinstance(pending, dict) else None  # type: ignore[call-overload]
+        for entry in voided:
+            self._memory.void(int(entry["exam"]), open_exam)  # type: ignore[call-overload]
         return [int(entry["exam"]) for entry in voided]  # type: ignore[call-overload]
+
+    def sweep_memos(self) -> None:
+        """At every wake's prepare, before the mind starts: reconcile the long_memory ledger and delete every memo and
+        budget record but the open exam's, so a rescue or unpark that brought world/ back is cleaned first."""
+        pending = self.pending()
+        self._memory.prepare(int(pending["exam"]) if pending is not None else None)  # type: ignore[call-overload]
+
+    def note_call(self, exam: int) -> None:
+        """One model call, main or lane at any depth, of a wake that opened or reopened exam: counted toward its
+        long_memory question's call budget in state/exam_calls.json (never world.json), and at the budget solution.py
+        is taken as it stands (P-58). A call after exam closed, or of an exam with no question, does nothing. Never
+        raises: a failure is logged and the model call goes on."""
+        try:
+            with self._lock:
+                self._count_call(exam)
+        except Exception as error:  # noqa: BLE001 - runs inside every model call, which must go on whatever fails here
+            log.error("the call budget of exam %s could not be counted (%s: %s): this call is not counted and the model "
+                      "call goes on. Check state/exam_calls.json and state/long_memory.json", exam, type(error).__name__, error)
+
+    def _count_call(self, exam: int) -> None:
+        """note_call's work, under the ExamBook lock."""
+        pending = self.pending()
+        if pending is None or pending.get("exam") != exam:
+            return
+        raw = next((raw for raw in pending["tasks"] if world.family_def(str(raw["family"])).ledger_only), None)  # type: ignore[union-attr, index]
+        if raw is None:
+            return
+        task = ExamTask.from_dict(raw)
+        self._memory.count_call(exam, task, self._paths.body / str(pending["folder"]) / task.task_id / SOLUTION)
+
+    def memory_paused(self) -> str:
+        """Why no long_memory question can be set now (an unreadable ledger, no exam container); "" when one can."""
+        return self._memory.paused()
 
     def _entries(self, data: dict[str, object]) -> list[dict[str, object]]:
         """Every graded exam in state/world.jsonl, oldest first."""
@@ -771,9 +853,10 @@ def _count(value: object) -> float:
 
 def _climbed(levels: dict[str, int]) -> int:
     """The level total every reader shows (the world_level vital, world_status, world_text): practice levels summed,
-    a reserved family released into practice counted from its level 1 up, so a release is never a level rise."""
-    reserved = set(world.families(RESERVED))
-    return sum(level - (name in reserved) for name, level in levels.items())
+    a reserved family released into practice, or one that joined late (long_memory), counted from its level 1 up, so
+    neither a release nor a late arrival is a level rise."""
+    from_one = {*world.families(RESERVED), *(name for name in world.families() if world.family_def(name).joined_late)}
+    return sum(level - (name in from_one) for name, level in levels.items())
 
 
 def _family_gain(row: dict[str, object]) -> FamilyGain:
@@ -788,8 +871,16 @@ def _exam_text(pending: dict[str, object]) -> str:
     listing = "\n".join(f"- {pending['folder']}/{task['task_id']}/TASK.md ({task['family']}{' dialect' if task.get('dialect') else ''}, "  # type: ignore[index, union-attr]
                         f"level {task['level']})" for task in pending["tasks"])  # type: ignore[index, union-attr]
     note = f"\n{pending['note']}" if pending.get("note") else ""
+    memo = f"\n{MEMO_LINE.format(folder=pending['folder'])}" if pending.get("memo") else ""
     return (f"Exam {pending['exam']} ({pending['kind']}): write {SOLUTION} beside each TASK.md, defining solve(x). The core "
-            f"grades each on hidden cases once, after this wake; then the exam is closed and never graded again.\n{listing}{note}")
+            f"grades each on hidden cases once, after this wake; then the exam is closed and never graded again.\n{listing}{memo}{note}")
+
+
+def _answers(result: RunOutcome, marker: str, count: int) -> list[object]:
+    """A harness run's answers: one timeout per case when it ran out of time, else what it printed (_parsed)."""
+    if result.timed_out:
+        return [{"__error__": "timeout"} for _ in range(count)]
+    return _parsed(result.stdout, marker, count)
 
 
 def _parsed(stdout: str, marker: str, count: int) -> list[object]:
@@ -815,7 +906,7 @@ def _remove_probe(probe: Path) -> None:
         log.warning("the exam start probe %s could not be deleted (%s); body/tmp is emptied at the next wake", probe.name, error)
 
 
-def world_status(paths: Paths) -> dict[str, object]:
+def world_status(paths: Paths, *, admissible: bool) -> dict[str, object]:
     """Read only, from state/world.json: level and pass rate per practice family, the reserved families met, the
     novelty gauge (first-meeting pass rate) and the reliability gauge (pass rate over repeated runs)."""
     data = read_state(paths.state / WORLD_STATE)
@@ -832,10 +923,25 @@ def world_status(paths: Paths) -> dict[str, object]:
         "reserved_waiting": sum(name not in met for name in world.families(RESERVED)),
         "novelty": {"meetings": new_kinds.get("meetings", 0), "first_meeting_pass_rate": _share(int(new_kinds.get("passed", 0)), int(new_kinds.get("meetings", 0)))},  # type: ignore[union-attr, call-overload]
         "reliability": {"runs": reliability.get("runs", 0), "pass_rate": _share(int(reliability.get("passes", 0)), int(reliability.get("runs", 0)))},  # type: ignore[union-attr, call-overload]
-        "dialects": novelty.gauge(data),
+        "dialects": novelty.gauge(data, admissible=admissible),
         "pending": data.get("pending") is not None,
         "staged": staged,
-    } | agi_gauges(families, staged)  # type: ignore[arg-type]
+    } | agi_gauges(families, staged) | _memory_block(paths, families)  # type: ignore[arg-type]
+
+
+def _memory_block(paths: Paths, families: dict[str, dict[str, object]]) -> dict[str, object]:
+    """{"long_memory": counts} once its row exists (P-58), else nothing: the deepest level a question was passed at,
+    from the graded exams of state/world.jsonl (read from its end only)."""
+    if long_memory.NAME not in families:
+        return {}
+    entries = _graded(JsonlLog(paths.state / WORLD_LOG, 0).tail(EXAMS_KEPT))
+    passed = (int(result["level"]) for entry in entries for result in _results(entry)  # type: ignore[call-overload]
+              if result.get("family") == long_memory.NAME and _any_passed(result.get("runs")))
+    return {"long_memory": memory_status(paths, int(families[long_memory.NAME]["level"]), max(passed, default=0))}  # type: ignore[call-overload]
+
+
+def _any_passed(runs: object) -> bool:
+    return isinstance(runs, list) and any(isinstance(run, dict) and run.get("passed") is True for run in runs)
 
 
 def _family_status(row: dict[str, object]) -> dict[str, object]:
@@ -847,9 +953,9 @@ def _family_status(row: dict[str, object]) -> dict[str, object]:
             "in_band": rate is not None and ALMOST_BAND[0] <= rate <= ALMOST_BAND[1]}
 
 
-def world_text(paths: Paths) -> str:
+def world_text(paths: Paths, *, admissible: bool) -> str:
     """The World in words, for the Driver's view: level and pass rate per family, then the 9b gauges."""
-    status = world_status(paths)
+    status = world_status(paths, admissible=admissible)
     families: dict[str, dict[str, object]] = status["families"]  # type: ignore[assignment]
     lines = [f"- {name}: level {row['level']}, pass rate at that level {row['pass_rate'] if row['pass_rate'] is not None else 'not examined yet'}"
              f", last exam {row['last_share']}{', in the 30 to 80 percent band' if row['in_band'] else ''}"
@@ -859,4 +965,9 @@ def world_text(paths: Paths) -> str:
     lines.append(f"- novelty, dialects (last 30): first-meeting pass rate {dialect['first_meeting_pass_rate']} over "  # type: ignore[index]
                  f"{dialect['meetings']} met; {dialect['supply_left']} dialect items left to set")  # type: ignore[index]
     lines.append(f"- reliability (pass rate over repeated runs of novelty tasks): {reliability}")
+    memory = status.get("long_memory")
+    if isinstance(memory, dict):
+        paused = f"; paused: {memory['paused']}" if memory["paused"] else ""
+        lines.append(f"- long_memory (dossiers kept across exams): {memory['dossiers_seen']} seen, reach {memory['reach']} back, "
+                     f"deepest level passed {memory['deepest_passed']}{paused}")
     return f"{status['exams']} exams so far, level total {status['level_total']}\n" + "\n".join(lines)

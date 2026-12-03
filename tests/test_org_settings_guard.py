@@ -8,8 +8,11 @@ import unittest
 
 from org_helpers import make_project, temp_dir
 
+from core import tuning
 from core.errors import ConfigError, OptionError
 from core.settings import load_settings, validate_options, write_options
+
+TIDY_OPTIONS = ("tidy_reflex", "tidy_at", "tidy_gap")
 
 
 class WatchdogGuardTests(unittest.TestCase):
@@ -75,6 +78,23 @@ class ExecutableReachTests(unittest.TestCase):
         (self.paths.state / "fence.json").write_text(json.dumps({"fenced_roots": [], "fenced_patterns": []}), encoding="utf-8")
         self.configure(str(self.outside / "tools" / "git.exe"))
         self.assertEqual(load_settings(self.paths.config_file).external.git_exe, str(self.outside / "tools" / "git.exe"))
+
+
+class TidyOptionTests(unittest.TestCase):
+    """P-58 B1: the TIDY reflex's three owner options."""
+
+    def test_tidy_options_load_with_defaults(self) -> None:
+        urges = load_settings(make_project(temp_dir(self) / "proj").config_file).urges
+        self.assertEqual((urges.tidy_reflex, urges.tidy_at, urges.tidy_gap), (True, 60, 10))
+
+    def test_tidy_options_are_owner_only(self) -> None:
+        for name in TIDY_OPTIONS:
+            self.assertFalse(tuning.is_tunable(name), name)
+        chosen = {"tidy_at": 10, "tidy_gap": 1000, "tidy_reflex": False}
+        self.assertEqual(validate_options(chosen), chosen)
+        for bad in ({"tidy_at": 9}, {"tidy_at": 100001}, {"tidy_gap": 0}, {"tidy_gap": 1001}):
+            with self.assertRaises(OptionError, msg=str(bad)):
+                validate_options(bad)
 
 
 if __name__ == "__main__":

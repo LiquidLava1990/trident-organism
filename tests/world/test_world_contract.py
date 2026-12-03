@@ -98,11 +98,24 @@ def _last_rule_ignored(task: WorldTask) -> support.Solver:
     return lambda x: definition.reference(variant, x)
 
 
+def _rotated_memory(task: WorldTask) -> support.Solver:
+    """A long_memory solver that confuses entities: every value moved to the next fact of its dossier."""
+    spec = support.spec_of(task)
+
+    def shift(dossier: object) -> object:
+        facts = dossier.facts  # type: ignore[attr-defined]
+        moved = [fact.value for fact in facts[1:] + facts[:1]]
+        return dataclasses.replace(dossier, facts=tuple(dataclasses.replace(fact, value=value) for fact, value in zip(facts, moved)))  # type: ignore[type-var]
+
+    return _replace(task, referenced=tuple(shift(dossier) for dossier in spec.referenced))  # type: ignore[attr-defined]
+
+
 SUBTLY_WRONG: dict[str, Callable[[WorldTask], support.Solver]] = {
     **{name: _last_rule_ignored for name in BREADTH},
     "codec": _codec_missing_step,
     "graph_search": _plain_grid,
     "long_spec": _long_spec_missing_rule,
+    "long_memory": _rotated_memory,
     "program_repair": _buggy_program,
     "record_parsing": _defaults_to_null,
     "rule_induction": lambda t: _replace(t, steps=support.spec_of(t).steps[:-1]),  # type: ignore[attr-defined]

@@ -13,7 +13,7 @@ class NoveltyTextTests(NoveltyCase):
         self.all_met()
         self.book.open_exam(2)
         self.book.grade_pending()
-        text = world_text(self.paths)
+        text = world_text(self.paths, admissible=True)
         self.assertIn("novelty, new kinds", text)
         self.assertIn("novelty, dialects (last 30)", text)
         self.assertIn("dialect items left to set", text)

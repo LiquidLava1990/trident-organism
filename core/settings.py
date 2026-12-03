@@ -30,6 +30,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BODY_FOLDERS = (
     "MEASURE", "self", "memory", "memory/store", "seeds", "work", "world", "downloads", "inbox", "outbox", "tmp",
 )
+BODY_ROOT_FILES = ("OBJECTIVE.md",)  # the files that belong at the body root; any other root file is loose (P-58)
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,22 @@ class Paths:
         """The one creature of this install, picked once for life: species, name and birth time (core.creature)."""
         return self._state("creature.json")
 
+    @property
+    def long_memory(self) -> Path:
+        """The long_memory ledger: every dossier issued and every question set, the answer key (core.exam_memory)."""
+        return self._state("long_memory.json")
+
+    @property
+    def exam_copies(self) -> Path:
+        """long_memory budget records: exam_<n>/<task_id>.py as taken at the call budget, or .absent (core.exam_memory)."""
+        return self._state("exam_copies")
+
+    @property
+    def exam_calls(self) -> Path:
+        """The open exam's model calls toward a long_memory call budget: {"exam", "calls", "taken"}, kept apart from
+        world.json so a model call never rewrites it (core.exam_memory)."""
+        return self._state("exam_calls.json")
+
 
 # ---------------------------------------------------------------- permissions
 
@@ -359,6 +376,9 @@ class UrgeSettings:
     prune_at_percent: int
     reverts_before_prune: int
     pain_window: int
+    tidy_reflex: bool = True  # False keeps the reflex order of before P-58 (strangler flag); the vital stays
+    tidy_at: int = 60  # loose files at or above which the TIDY reflex fires
+    tidy_gap: int = 10  # counted wakes between two TIDY wakes at least
 
 
 NOVELTY_DIALECTS = "dialects"  # world.novelty_supply: novelty sittings set never-met families, then dialect items (P-57)
@@ -370,6 +390,8 @@ class WorldSettings:
     enabled: bool
     reserved_every: int
     novelty_supply: str = NOVELTY_DIALECTS  # or NOVELTY_RESERVED, the old rule kept as the fallback (P-57 strangler flag)
+    long_memory: bool = True  # long_memory dossiers and questions (P-58); False is the old behaviour (strangler flag)
+    admissible_dialects: bool = True  # P59 dialect items (P-59); False sets P-57 ones, whose hidden inputs leak (strangler flag)
 
 
 @dataclass(frozen=True)
@@ -822,6 +844,8 @@ OPTION_SPECS: dict[str, OptionSpec] = {
     "world_enabled": _spec("Loops", "world.enabled", bool, None, label="World exams", meaning="Whether EXAM wakes use the World."),
     "world_reserved_every": _spec("Loops", "world.reserved_every", int, (2, 100), label="exams between novelty exams", meaning="Every this many exams the tasks come from families the organism has never practised: the novelty gauge."),
     "world_novelty_supply": _spec("Loops", "world.novelty_supply", str, (NOVELTY_DIALECTS, NOVELTY_RESERVED), label="what novelty exams set", meaning=f"{NOVELTY_DIALECTS}: never-met families first, then dialects of practice families (a manual with a hidden set of its rules ignored, shown only by the examples), each set once, so novelty never runs out. {NOVELTY_RESERVED}: the old rule, reserved families only, kept as the fallback."),
+    "world_long_memory": _spec("Loops", "world.long_memory", bool, None, label="long_memory dossiers", meaning="Whether every exam shows a dossier to keep and later exams ask about earlier ones (the long_memory family). Off: no dossiers and no questions; a question already open still grades. Owner-only."),
+    "world_admissible_dialects": _spec("Loops", "world.admissible_dialects", bool, None, label="admissible dialects", meaning="Whether novelty exams set P-59 dialect items: their hidden inputs are the same for every set of departed rules, so a solver reading x alone can only guess among the unset ones (at worst 1 in 4 at the last item); five families whose inputs are solved by the manual have none. Off: the P-57 dialects, whose hidden inputs show which rules bind, so a solver that ignores the worked examples can earn full pay. An item already set grades as it was set. Owner-only."),
     # Context
     "main_compact_tokens": _spec("Context", "wake.main_compact_tokens", int, (16000, 480000), label="main compaction tokens", meaning="The main wake summarizes its history past this many prompt tokens."),
     "lane_compact_tokens": _spec("Context", "lanes.lane_compact_tokens", int, (16000, 480000), label="lane compaction tokens", meaning="A lane summarizes its history past this many prompt tokens."),
@@ -847,6 +871,9 @@ OPTION_SPECS: dict[str, OptionSpec] = {
     "body_gb": _spec("Limits", "budgets.body_bytes", int, (1, 100), label="snapshotted body (GB)", meaning="Size budget of the part of the body kept in snapshots.", scale=GB),
     "write_cap_kb": _spec("Limits", "tools.write_cap_bytes", int, (1, 10240), label="single write (KB)", meaning="The largest one write_file call may be.", scale=KB),
     "prune_at_percent": _spec("Limits", "urges.prune_at_percent", int, (20, 90), label="prune point (%)", meaning="A PRUNE wake starts when any size budget is this full."),
+    "tidy_reflex": _spec("Limits", "urges.tidy_reflex", bool, None, label="TIDY reflex", meaning="Whether a TIDY wake asks the organism to sort its loose files (root files outside the layout, tmp_* files outside tmp/). Off keeps the old reflex order. Owner-only."),
+    "tidy_at": _spec("Limits", "urges.tidy_at", int, (10, 100000), label="tidy point (loose files)", meaning="A TIDY wake starts when this many loose files are in the body. Owner-only."),
+    "tidy_gap": _spec("Limits", "urges.tidy_gap", int, (1, 1000), label="wakes between TIDY wakes", meaning="At most one TIDY wake per this many counted wakes. Owner-only."),
     "walk_seconds": _spec("Limits", "budgets.walk_seconds", float, (1, 600), label="size walk (s)", meaning="The longest one measurement of body sizes may take."),
     "run_timeout_default_s": _spec("Limits", "tools.run_timeout_default_s", float, (1, 3600), label="run time default (s)", meaning="Time a run_python call gets when it does not ask."),
     "run_timeout_max_s": _spec("Limits", "tools.run_timeout_max_s", float, (1, 3600), label="run time maximum (s)", meaning="The longest a run_python call may take, unless its lane or wake still has more time: then it may ask for that."),

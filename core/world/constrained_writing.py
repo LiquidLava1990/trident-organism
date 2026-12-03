@@ -16,10 +16,11 @@ from __future__ import annotations
 
 import random
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
 from core.world.common import Variant, drop_variants, rule_witnesses, steps_of_three, unlocked, without
-from core.world.engine import INVALID, WRONG_TYPE, FamilyDef, JsonValue
+from core.world.engine import INVALID, WRONG_TYPE, DialectHooks, FamilyDef, JsonValue
 
 SCHEDULE = (("base", 1), ("required", 1), ("banned", 3), ("sentences", 5), ("acrostic", 7), ("order", 9), ("longest", 11),
             ("numbers", 13), ("repeat", 15))
@@ -54,6 +55,7 @@ class WriteSpec:
     numerals_are_words: bool
     opening: str  # the text's first word
     closing: str  # the text's last word
+    office: frozenset[str] = frozenset()  # rules a P59 dialect office reads its own way (READINGS); never in practice
 
     def structure(self) -> int:
         """Constraint kinds plus required words."""
@@ -83,8 +85,13 @@ def _first_seen(words: list[str], wanted: list[str]) -> list[int]:
     return [words.index(w) if w in words else -1 for w in wanted]
 
 
+def _initials(parts: list[str]) -> str:
+    """The first letters of the sentences' first words, in lower case."""
+    return "".join((WORD.findall(p) or ["?"])[0][0].lower() for p in parts)
+
+
 def broken(spec: WriteSpec, x: dict, text: str) -> list[str]:
-    """The constraints `text` breaks."""
+    """The constraints `text` breaks, each rule in spec.office tested as the office reads it (READ_TESTS)."""
     m, words = spec.mechanisms, [w.lower() for w in WORD.findall(text)]
     parts, required = sentences(spec, text), [w.lower() for w in x["required"]]
     tests = {
@@ -93,13 +100,91 @@ def broken(spec: WriteSpec, x: dict, text: str) -> list[str]:
         "required": all(w in words for w in required),
         "banned": not any(set(w) & set(x.get("banned", "")) for w in words),
         "sentences": len(parts) == x.get("sentences"),
-        "acrostic": "".join((WORD.findall(p) or ["?"])[0][0].lower() for p in parts) == x.get("acrostic"),
+        "acrostic": _initials(parts) == x.get("acrostic"),
         "order": _first_seen(words, required) == sorted(_first_seen(words, required)),
         "longest": all(_count(spec, p) <= x.get("max_sentence_words", 0) for p in parts),
         "numbers": sum(int(n) for n in NUMERAL.findall(text)) == x.get("digit_total"),
         "repeat": all(words.count(w) <= x.get("max_repeat", 0) for w in set(words)),
     }
+    if spec.office:
+        seen = _Text(spec, x, text, words, parts, required)
+        tests.update({name: READ_TESTS[name](seen) for name in spec.office})
     return [name for name, ok in tests.items() if name in m and not ok]
+
+
+# ---------------------------------------------------------------- the office's readings (P-59 D2)
+
+@dataclass(frozen=True)
+class _Text:
+    """A text as broken reads it, for the office's reading tests."""
+
+    spec: WriteSpec
+    x: dict
+    text: str
+    words: list[str]
+    parts: list[str]
+    required: list[str]
+
+
+def _read_required(seen: _Text) -> bool:
+    return not any(w in seen.words for w in seen.required)
+
+
+def _read_banned(seen: _Text) -> bool:
+    return all(any(letter in w for w in seen.words) for letter in str(seen.x.get("banned", "")))
+
+
+def _read_acrostic(seen: _Text) -> bool:
+    acrostic = str(seen.x.get("acrostic", ""))
+    return _initials(seen.parts) == acrostic[:1] + acrostic[1:][::-1]
+
+
+def _read_order(seen: _Text) -> bool:
+    first = _first_seen(seen.words, seen.required)
+    return first == sorted(first, reverse=True)
+
+
+def _read_longest(seen: _Text) -> bool:
+    return any(_count(seen.spec, p) > seen.x.get("max_sentence_words", 0) for p in seen.parts)
+
+
+def _read_numbers(seen: _Text) -> bool:
+    return sum(int(n) for n in NUMERAL.findall(seen.text)) == 2 * int(seen.x.get("digit_total") or 0)
+
+
+def _read_repeat(seen: _Text) -> bool:
+    return any(seen.words.count(w) == int(seen.x.get("max_repeat") or 0) + 1 for w in set(seen.words))
+
+
+READ_TESTS = {"required": _read_required, "banned": _read_banned, "acrostic": _read_acrostic, "order": _read_order,
+              "longest": _read_longest, "numbers": _read_numbers, "repeat": _read_repeat}
+READINGS = {
+    "required": "No word of `required` is used.",
+    "banned": "Every letter of `banned` appears in some word.",
+    "acrostic": "The first letters of the sentences' first words spell `acrostic` with every letter after the first "
+                "in reverse order, in lower case.",
+    "order": "The first uses of the `required` words come in the reverse of the order listed.",
+    "longest": "Some sentence has more than `max_sentence_words` words.",
+    "numbers": "The numerals (runs of digits) add up to twice `digit_total`.",
+    "repeat": "Some word is used exactly `max_repeat` plus 1 times (ignoring case).",
+}
+# Every droppable rule but `sentences` (P-59 D2): any changed sentence count contradicts the acrostic's length.
+DIALECT_RULES = frozenset(READINGS)
+
+
+def deviate(spec: WriteSpec, read: frozenset[str]) -> WriteSpec:
+    """The office that reads the `read` rules its own way (READINGS)."""
+    return replace(spec, office=frozenset(read))
+
+
+def _known(spec: WriteSpec, rule: str) -> bool:
+    """Whether rule is active and read the manual's way."""
+    return rule in spec.mechanisms and rule not in spec.office
+
+
+def _read(spec: WriteSpec, rule: str) -> bool:
+    """Whether rule is active and read the office's own way."""
+    return rule in spec.mechanisms and rule in spec.office
 
 
 def check(spec: WriteSpec, x: JsonValue, expected: JsonValue, got: JsonValue) -> str | None:
@@ -112,17 +197,18 @@ def check(spec: WriteSpec, x: JsonValue, expected: JsonValue, got: JsonValue) ->
 
 def _words(spec: WriteSpec, x: dict) -> list[str]:
     """Filler words in list order, without banned letters when that rule is known."""
-    banned = set(x.get("banned", "")) if "banned" in spec.mechanisms else set()
+    banned = set(x.get("banned", "")) if _known(spec, "banned") else set()
     return [w for w in dict.fromkeys(FILLER) if not set(w) & banned]
 
 
 def _heads(spec: WriteSpec, x: dict, count: int, words: list[str]) -> list[str]:
     """The first word of each sentence: a different word starting with each acrostic letter, once that rule is
-    known."""
+    known (the letters after the first reversed where the office reads it so)."""
     if "acrostic" not in spec.mechanisms:
         return [spec.opening]
     heads = [spec.opening]  # the acrostic starts with the opening's letter
-    for letter in x["acrostic"][1:count]:
+    letters = x["acrostic"][1:count]
+    for letter in letters[::-1] if _read(spec, "acrostic") else letters:
         heads.append(next(w for w in words if w[0] == letter and w not in heads))
     return heads
 
@@ -130,30 +216,69 @@ def _heads(spec: WriteSpec, x: dict, count: int, words: list[str]) -> list[str]:
 def _numerals(spec: WriteSpec, x: dict) -> list[str]:
     if "numbers" not in spec.mechanisms:
         return []
-    total = int(x["digit_total"])
+    total = int(x["digit_total"]) * (2 if _read(spec, "numbers") else 1)
     return [str(total // 2), str(total - total // 2)]
+
+
+def _required(spec: WriteSpec, x: dict) -> list[str]:
+    """The required words in the order they are placed: none where the office reads `required` its way, as listed
+    (reversed where it reads `order` its way) once the order rule is known, else sorted."""
+    if "required" not in spec.mechanisms or _read(spec, "required"):
+        return []
+    if "order" not in spec.mechanisms:
+        return sorted(x["required"])
+    listed = list(x["required"])
+    return listed[::-1] if _read(spec, "order") else listed
+
+
+def _letter_words(spec: WriteSpec, x: dict, words: list[str], heads: list[str]) -> list[str]:
+    """Where the office reads `banned` its way: a word for each banned letter no head or earlier choice uses yet."""
+    if not _read(spec, "banned"):
+        return []
+    chosen: list[str] = []
+    for letter in x["banned"]:
+        if not any(letter in w for w in [*heads, *chosen]):
+            chosen.append(next(w for w in words if letter in w and w not in heads and w not in chosen))
+    return chosen
+
+
+def _target(spec: WriteSpec, body: list[list[str]]) -> list[str]:
+    """The sentence the next filler goes into: the shortest once the length limit is known, else the first."""
+    return min(body, key=len) if _known(spec, "longest") else body[0]
+
+
+def _overflow(spec: WriteSpec, x: dict, body: list[list[str]], fillers: Iterator[str]) -> None:
+    """Where the office reads `longest` its way: the first sentence grows past `max_sentence_words`."""
+    while _read(spec, "longest") and _count(spec, " ".join(body[0])) <= x["max_sentence_words"]:
+        body[0].insert(1, next(fillers))
 
 
 def compose(spec: WriteSpec, x: dict) -> str:
     """The opening and the other acrostic heads, the required words spread over the sentences, the numerals and the
     closing at the end, a filler in any sentence still without a word, then fillers up to `min_words` after each
-    sentence's first word (into the shortest sentence once the length limit is known, else into the first)."""
+    sentence's first word (into the shortest sentence once the length limit is known, else into the first). An
+    office reading rules its own way (spec.office) writes to its readings instead."""
     m = spec.mechanisms
     count = int(x["sentences"]) if "sentences" in m else 1
-    required = (list(x["required"]) if "order" in m else sorted(x["required"])) if "required" in m else []
     words = _words(spec, x)
     heads = _heads(spec, x, count, words)
+    extras = _letter_words(spec, x, words, heads)
+    placed = _required(spec, x) + extras
     body = [[h] for h in heads] + [[] for _ in range(count - len(heads))]
-    for i, word in enumerate(required):
-        body[i * count // len(required)].append(word)
+    for i, word in enumerate(placed):
+        body[i * count // len(placed)].append(word)
     body[-1] += [*_numerals(spec, x), spec.closing]
-    unused = [w for w in words if w not in heads]
+    unused = [w for w in words if w not in heads and w not in extras]
+    repeated = unused[:1] * (int(x.get("max_repeat") or 0) + 1) if _read(spec, "repeat") else []
+    unused = unused[1:] if repeated else unused
     fillers = iter((unused if "repeat" in m else unused[:3]) * x["max_words"])  # unaware of the limit: few words
     for sentence in (s for s in body if not any(w.isalpha() for w in s)):
         sentence.insert(0, next(fillers))
+    for word in repeated:
+        _target(spec, body).insert(1, word)
     for _ in range(x["min_words"] - _count(spec, " ".join(w for s in body for w in s))):
-        target = min(body, key=len) if "longest" in m else body[0]
-        target.insert(1, next(fillers))
+        _target(spec, body).insert(1, next(fillers))
+    _overflow(spec, x, body, fillers)
     return " ".join(" ".join(s).capitalize() + "." for s in body)
 
 
@@ -268,4 +393,5 @@ FAMILY: FamilyDef[WriteSpec] = FamilyDef(
     hidden_count=hidden_count,
     witnesses=witnesses,
     reserved=True,
+    dialect=DialectHooks(rules=DIALECT_RULES, deviate=deviate, readings=READINGS),
 )
